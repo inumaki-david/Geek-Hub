@@ -10,12 +10,15 @@
         die("<h2>Acesso Negado.</h2><a href='../index.php'>Voltar ao Painel</a>");
     }
 
+    $paginacao = array('linhas' => array(), 'total' => 0, 'pagina' => 1, 'total_paginas' => 1, 'por_pagina' => POR_PAGINA);
+
     try {
         // Adicionámos o status_ativo à busca
-        $stmt = $pdo->query("SELECT id, nome, email, perfil_acesso, status_ativo FROM usuarios ORDER BY nome ASC");
-        $usuarios = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $paginacao = paginar($pdo, "SELECT id, nome, email, perfil_acesso, status_ativo FROM usuarios ORDER BY nome ASC, id ASC");
+        $usuarios = $paginacao['linhas'];
     } catch (PDOException $e) {
-        echo "Erro: " . $e->getMessage();
+        error_log('Geek Hub - erro ao listar usuarios: ' . $e->getMessage());
+        echo "Erro ao carregar os usuários. Tente novamente.";
         $usuarios = [];
     }
 
@@ -63,7 +66,7 @@
             <?php foreach ($usuarios as $user): ?>
                 <tr>
                     <td data-label="ID">#<?= $user['id'] ?></td>
-                    <td data-label="Nome"><?= htmlspecialchars($user['nome']) ?></td>
+                    <td data-label="Nome"><span class="nome-com-avatar"><?= avatar_html($user['id'], $user['nome'], 'sm', '../') ?> <?= htmlspecialchars($user['nome']) ?></span></td>
                     <td data-label="E-mail"><?= htmlspecialchars($user['email']) ?></td>
                     <td data-label="Cargo">
                         <?php if ($user['perfil_acesso'] === 'Gerente'): ?>
@@ -80,6 +83,7 @@
                         <?php endif; ?>
                     </td>
                     <td data-label="Ações">
+<div class="grupo-acoes">
                         <a href="editar_usuario.php?id=<?= $user['id'] ?>" class="btn btn-editar">Editar</a>
                         <?php if ($user['id'] != $_SESSION['usuario_id']): ?>
                             <a href="excluir_usuario.php?id=<?= $user['id'] ?>&acao=<?= $user['status_ativo'] ? 'bloquear' : 'ativar' ?>" 
@@ -89,11 +93,14 @@
                         <?php else: ?>
                             <span style="color: #999; font-size: 12px;">Você</span>
                         <?php endif; ?>
-                    </td>
+</div>
+</td>
                 </tr>
             <?php endforeach; ?>
         </tbody>
     </table>
+
+    <?= paginacao_html($paginacao) ?>
 </div>
 
 <?php require_once '../footer.php'; ?>

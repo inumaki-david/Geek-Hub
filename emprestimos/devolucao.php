@@ -10,51 +10,87 @@
 
     $erro = "";
 
+    // Taxa fixa de multa (configurável pelo Gerente). Lida ANTES de qualquer transação.
+    $taxa_fixa_atraso = (float) config_get($pdo, 'taxa_fixa_multa', 5.00);
+
     // Processar a Devolução (POST)
+    // IMPORTANTE: o formulário envia APENAS o id do empréstimo. Produto, membro e multa são lidos/recalculados aqui no servidor, a partir do que está gravado no banco.
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
-        $id_emprestimo = $_POST['id_emprestimo'];
-        $produto_id = $_POST['produto_id'];
-        $multa_aplicada = $_POST['multa_aplicada'];
-        $membro_id = $_POST['membro_id']; 
+        $id_emprestimo = isset($_POST['id_emprestimo']) ? (int) $_POST['id_emprestimo'] : 0;
 
         try {
             $pdo->beginTransaction();
 
-            $sqlEmp = "UPDATE emprestimos SET status = 'Concluído', data_devolucao = CURRENT_DATE, multa_aplicada = :multa WHERE id = :id";
-            $stmtEmp = $pdo->prepare($sqlEmp);
+            // Trava o registro para evitar devolução dupla (duas abas / dois funcionários ao mesmo tempo)
+            $stmtBusca = $pdo->prepare("SELECT * FROM emprestimos WHERE id = :id AND status != 'Concluído' FOR UPDATE");
+            $stmtBusca->execute(['id' => $id_emprestimo]);
+            $emp = $stmtBusca->fetch(PDO::FETCH_ASSOC);
+
+            if (!$emp) {
+                throw new RuntimeException("Empréstimo não encontrado ou já devolvido.");
+            }
+
+            $produto_id = (int) $emp['produto_id'];
+            $membro_id = (int) $emp['membro_id'];
+            $calculo = calcular_devolucao($emp, $taxa_fixa_atraso);
+            $multa_aplicada = number_format($calculo['multa'], 2, '.', '');
+
+            $stmtEmp = $pdo->prepare("UPDATE emprestimos SET status = 'Concluído', data_devolucao = CURRENT_DATE, multa_aplicada = :multa WHERE id = :id");
             $stmtEmp->execute(['multa' => $multa_aplicada, 'id' => $id_emprestimo]);
 
-            $sqlProd = "UPDATE produtos SET quantidade = quantidade + 1, disponivel = true WHERE id = :produto_id";
-            $stmtProd = $pdo->prepare($sqlProd);
+            $stmtProd = $pdo->prepare("UPDATE produtos SET quantidade = quantidade + 1, disponivel = true WHERE id = :produto_id");
             $stmtProd->execute(['produto_id' => $produto_id]);
 
             $stmtVerifica = $pdo->prepare("SELECT COUNT(*) FROM emprestimos WHERE membro_id = :membro_id AND status != 'Concluído' AND data_fim_prevista < CURRENT_DATE");
             $stmtVerifica->execute(['membro_id' => $membro_id]);
-            
+
             if ($stmtVerifica->fetchColumn() == 0) {
-                $pdo->exec("UPDATE membros SET status_ativo = true WHERE id = $membro_id");
+                $stmtReativa = $pdo->prepare("UPDATE membros SET status_ativo = true WHERE id = :membro_id");
+                $stmtReativa->execute(['membro_id' => $membro_id]);
             }
 
-            $pdo->commit();
-            // Busca os nomes para um log mais limpo
-            $stmtNomes = $pdo->query("SELECT (SELECT titulo FROM produtos WHERE id = $produto_id) AS produto, (SELECT nome FROM membros WHERE id = $membro_id) AS membro");
+            // Busca os nomes para um log mais limpo (ainda dentro da transação)
+            $stmtNomes = $pdo->prepare("SELECT (SELECT titulo FROM produtos WHERE id = :pid) AS produto, (SELECT nome FROM membros WHERE id = :mid) AS membro");
+            $stmtNomes->execute(['pid' => $produto_id, 'mid' => $membro_id]);
             $nomes = $stmtNomes->fetch(PDO::FETCH_ASSOC);
-            registrarLog($pdo, $_SESSION['usuario_id'], 'Devolução', "Recebeu a devolução do produto '{$nomes['produto']}' do cliente '{$nomes['membro']}'. Multa aplicada: R$ " . number_format($multa_aplicada, 2, ',', '.'));
 
-            header("Location: listar_emprestimos.php?sucesso=devolvido");
+            $pdo->commit();
+
+            registrarLog($pdo, $_SESSION['usuario_id'], 'Devolução', "Recebeu a devolução do produto '{$nomes['produto']}' do cliente '{$nomes['membro']}'. Multa aplicada: R$ " . number_format($calculo['multa'], 2, ',', '.'));
+
+            flash_set('sucesso', "Devolução registrada com sucesso! Total recebido: " . brl($calculo['total']) . ".");
+
+            // Avisa se há membros esperando por este título (lista de espera)
+            try {
+                $stmtFila = $pdo->prepare("SELECT COUNT(*) FROM reservas WHERE produto_id = :pid AND status = 'Aguardando'");
+                $stmtFila->execute(['pid' => $produto_id]);
+                $na_fila = (int) $stmtFila->fetchColumn();
+                if ($na_fila > 0) {
+                    flash_set('info', "Atenção: há {$na_fila} reserva(s) aguardando o título '{$nomes['produto']}'. Avise o primeiro da fila em Reservas.");
+                }
+            } catch (PDOException $e) {
+                // Tabela de reservas ainda não criada: ignora
+            }
+
+            header("Location: listar_emprestimos.php");
             exit;
-        } catch (Exception $e) {
-            $pdo->rollBack();
-            $erro = "Erro ao processar devolução: " . $e->getMessage();
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Geek Hub - erro na devolucao: ' . $e->getMessage());
+            $erro = "Erro ao processar a devolução. Tente novamente.";
+        } catch (RuntimeException $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $erro = $e->getMessage();
         }
     }
 
-    if (!isset($_GET['id'])) {
+    // Identifica o empréstimo (GET ao abrir a tela; POST caso a devolução tenha falhado e a tela seja exibida de novo)
+    $id = isset($_GET['id']) ? (int) $_GET['id'] : (isset($_POST['id_emprestimo']) ? (int) $_POST['id_emprestimo'] : 0);
+    if ($id <= 0) {
         header("Location: listar_emprestimos.php");
         exit;
     }
 
-    $id = $_GET['id'];
     try {
         $sql = "SELECT e.*, m.nome AS membro_nome, p.titulo AS produto_titulo FROM emprestimos e
                 JOIN membros m ON e.membro_id = m.id
@@ -69,23 +105,19 @@
             exit;
         }
 
-        $hoje = new DateTime(); $hoje->setTime(0, 0, 0); 
-        $data_inicio = new DateTime($emprestimo['data_inicio']); $data_inicio->setTime(0, 0, 0);
-        $data_prevista = new DateTime($emprestimo['data_fim_prevista']); $data_prevista->setTime(0, 0, 0);
-        $diaria = $emprestimo['valor_diaria_cobrado'];
-
-        $dias_previstos = max(1, $data_inicio->diff($data_prevista)->days);
-        $valor_base = $dias_previstos * $diaria;
-        $dias_atraso = 0; $multa = 0.00; $taxa_fixa_atraso = 5.00; 
-
-        if ($hoje > $data_prevista) {
-            $dias_atraso = $data_prevista->diff($hoje)->days;
-            $multa = ($dias_atraso * $diaria) + $taxa_fixa_atraso;
-        }
-        $total_pagar = $valor_base + $multa;
+        // Mesmo cálculo usado no momento de gravar a devolução
+        $calculo = calcular_devolucao($emprestimo, $taxa_fixa_atraso);
+        $hoje = $calculo['hoje'];
+        $diaria = $calculo['diaria'];
+        $dias_previstos = $calculo['dias_previstos'];
+        $valor_base = $calculo['valor_base'];
+        $dias_atraso = $calculo['dias_atraso'];
+        $multa = $calculo['multa'];
+        $total_pagar = $calculo['total'];
 
     } catch (PDOException $e) {
-        die("Erro: " . $e->getMessage());
+        error_log('Geek Hub - erro ao abrir devolucao: ' . $e->getMessage());
+        die("Erro ao carregar o empréstimo. Tente novamente.");
     }
 
     $base_path = "../";
@@ -106,7 +138,7 @@
 
 <div class="recibo-card">
     <h2>Resumo da Devolução</h2>
-    <?php if ($erro): ?> <div style="color: red; margin-bottom: 15px; text-align: center;"><?= $erro ?></div> <?php endif; ?>
+    <?php if ($erro): ?> <div style="color: red; margin-bottom: 15px; text-align: center;"><?= esc($erro) ?></div> <?php endif; ?>
     
     <div class="linha"><span>Cliente:</span><span class="destaque"><?= htmlspecialchars($emprestimo['membro_nome']) ?></span></div>
     <div class="linha"><span>Produto:</span><span class="destaque"><?= htmlspecialchars($emprestimo['produto_titulo']) ?></span></div>
@@ -139,9 +171,8 @@
     <div class="linha total"><span>TOTAL A PAGAR:</span><span>R$ <?= number_format($total_pagar, 2, ',', '.') ?></span></div>
 
     <form action="devolucao.php" method="POST" class="botoes">
-        <input type="hidden" name="id_emprestimo" value="<?= $emprestimo['id'] ?>">
-        <input type="hidden" name="produto_id" value="<?= $emprestimo['produto_id'] ?>">
-        <input type="hidden" name="membro_id" value="<?= $emprestimo['membro_id'] ?>"> <input type="hidden" name="multa_aplicada" value="<?= $multa ?>">
+        <?= csrf_field() ?>
+        <input type="hidden" name="id_emprestimo" value="<?= (int) $emprestimo['id'] ?>">
         <a href="listar_emprestimos.php" class="btn btn-cancelar">Cancelar</a>
         <button type="submit" class="btn btn-confirmar">Receber Pagamento & Devolver</button>
     </form>

@@ -17,13 +17,17 @@
     $busca = isset($_GET['busca']) ? trim($_GET['busca']) : '';
     $status_membro = isset($_GET['status_membro']) ? $_GET['status_membro'] : '';
 
+    $paginacao = array('linhas' => array(), 'total' => 0, 'pagina' => 1, 'total_paginas' => 1, 'por_pagina' => POR_PAGINA);
+
     try {
         // 2. Constrói a Query SQL de forma dinâmica
         $sql = "SELECT * FROM membros WHERE 1=1";
+        $params = array();
 
-        // Aplica o filtro de pesquisa (Nome ou CPF)
+        // Aplica o filtro de pesquisa (Nome, CPF ou E-mail)
         if (!empty($busca)) {
-            $sql .= " AND (nome ILIKE :busca OR cpf ILIKE :busca)";
+            $sql .= " AND (nome ILIKE :busca OR cpf ILIKE :busca OR email ILIKE :busca)";
+            $params['busca'] = "%$busca%";
         }
 
         // Aplica o filtro de status (Ativo / Inativo)
@@ -35,19 +39,25 @@
 
         $sql .= " ORDER BY id DESC";
 
-        $stmt = $pdo->prepare($sql);
-
-        // 3. Faz o bind (vínculo) dos parâmetros, se eles existirem
-        if (!empty($busca)) {
-            $termo = "%$busca%";
-            $stmt->bindParam(':busca', $termo);
+        // Exportação CSV (apenas Gerente): contém dados pessoais (CPF e telefone)
+        if (csv_solicitado()) {
+            $stmtCsv = $pdo->prepare($sql);
+            $stmtCsv->execute($params);
+            $linhas_csv = array();
+            foreach ($stmtCsv->fetchAll(PDO::FETCH_ASSOC) as $m) {
+                $linhas_csv[] = array($m['id'], $m['nome'], $m['cpf'], $m['telefone'], isset($m['email']) ? $m['email'] : '', $m['status_ativo'] ? 'Ativo' : 'Inativo');
+            }
+            $total_csv = csv_enviar('membros_geekhub', array('ID', 'Nome', 'CPF', 'Telefone', 'E-mail', 'Status'), $linhas_csv);
+            registrarLog($pdo, $_SESSION['usuario_id'], 'Exportação de Dados', "Exportou $total_csv membro(s) em CSV. Filtros: " . descrever_filtros(array('busca' => $busca, 'status' => $status_membro)) . '.');
+            exit;
         }
 
-        $stmt->execute();
-        $membros = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $paginacao = paginar($pdo, $sql, $params);
+        $membros = $paginacao['linhas'];
     } catch (PDOException $e) {
-        echo "Erro ao buscar membros: " . $e->getMessage();
-        $membros = [];
+        error_log('Geek Hub - erro ao buscar membros: ' . $e->getMessage());
+        echo "Erro ao buscar membros. Tente novamente.";
+        $membros = array();
     }
 
     $base_path = "../";
@@ -97,8 +107,8 @@
     <form method="GET" action="listar_membros.php" class="box-filtro">
         
         <div class="filtro-grupo">
-            <label for="busca">Pesquisar por Nome ou CPF:</label>
-            <input type="text" id="busca" name="busca" value="<?= htmlspecialchars($busca) ?>" placeholder="Digite o nome ou CPF do cliente...">
+            <label for="busca">Pesquisar por Nome, CPF ou E-mail:</label>
+            <input type="text" id="busca" name="busca" value="<?= htmlspecialchars($busca) ?>" placeholder="Digite o nome, CPF ou e-mail do cliente...">
         </div>
 
         <div class="filtro-grupo" style="flex: 1; min-width: 180px;">
@@ -112,6 +122,9 @@
 
         <div class="barra-botoes-filtro">
             <a href="listar_membros.php" class="btn-limpar">Limpar</a>
+            <?php if (eh_gerente()): ?>
+                <button type="submit" name="exportar" value="csv" class="btn-exportar" title="Baixa em CSV os membros que correspondem aos filtros (sem filtros, baixa todos)">📥 Exportar CSV</button>
+            <?php endif; ?>
             <button type="submit" class="btn-filtrar">🔍 Filtrar</button>
         </div>
 
@@ -131,7 +144,7 @@
             <?php if (count($membros) > 0): ?>
                 <?php foreach ($membros as $membro): ?>
                     <tr>
-                        <td data-label="Nome"><strong><?= htmlspecialchars($membro['nome']) ?></strong></td>
+                        <td data-label="Nome"><strong><a href="perfil_membro.php?id=<?= (int) $membro['id'] ?>" class="link-perfil"><?= htmlspecialchars($membro['nome']) ?></a></strong></td>
                         <td data-label="CPF"><?= htmlspecialchars($membro['cpf']) ?></td>
                         <td data-label="Telefone"><?= htmlspecialchars($membro['telefone']) ?></td>
                         <td data-label="Status">
@@ -142,11 +155,14 @@
                             <?php endif; ?>
                         </td>
                         <td data-label="Ações">
+<div class="grupo-acoes">
+                            <a href="perfil_membro.php?id=<?= (int) $membro['id'] ?>" class="btn btn-historico">Histórico</a>
                             <a href="editar_membro.php?id=<?= $membro['id'] ?>" class="btn btn-editar">Editar</a>
                             <?php if ($_SESSION['perfil_acesso'] === 'Gerente'): ?>
                                 <a href="excluir_membro.php?id=<?= $membro['id'] ?>" class="btn btn-excluir">Excluir</a>
                             <?php endif; ?>
-                        </td>
+</div>
+</td>
                     </tr>
                 <?php endforeach; ?>
             <?php else: ?>
@@ -158,6 +174,8 @@
             <?php endif; ?>
         </tbody>
     </table>
+
+    <?= paginacao_html($paginacao) ?>
 </div>
 
 <?php 

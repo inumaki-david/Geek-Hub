@@ -1,6 +1,9 @@
 <?php
 // Se a página que chamou o header não definiu o caminho base, assume que está na raiz
 $base = isset($base_path) ? $base_path : '';
+
+// Contador de empréstimos atrasados (exibido no menu para quem está logado)
+$qtd_atrasos = (isset($_SESSION['usuario_id']) && isset($pdo)) ? contar_atrasos($pdo) : 0;
 ?>
 <!DOCTYPE html>
 <html lang="pt-BR">
@@ -99,7 +102,9 @@ $base = isset($base_path) ? $base_path : '';
         .navbar a:hover { background-color: var(--surface-highest); color: var(--primary); }
         .nav-brand { font-size: 24px; font-family: var(--font-head); font-weight: 700; }
         .nav-brand a { color: var(--primary) !important; background: transparent !important; }
-        .nav-user { font-family: var(--font-label); font-size: 12px; background: var(--surface-high); padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--outline); }
+        .nav-user { font-family: var(--font-label); font-size: 12px; background: var(--surface-high); padding: 6px 12px; border-radius: var(--radius-pill); border: 1px solid var(--outline); display: inline-flex; align-items: center; gap: 8px; }
+        .nav-toggle { position: absolute; opacity: 0; pointer-events: none; width: 0; height: 0; }
+        .nav-burger, .nav-home { display: none; }
         .btn-sair { color: var(--error-text) !important; }
         .btn-sair:hover { background-color: var(--error-bg) !important; }
 
@@ -213,6 +218,7 @@ $base = isset($base_path) ? $base_path : '';
 
         /* Badges e Status (Shape: Pill) */
         .status, .badge, .badge-cat, .badge-perfil {
+            display: inline-block; max-width: 100%; box-sizing: border-box; text-align: center; line-height: 1.3;
             border-radius: var(--radius-pill) !important;
             font-family: var(--font-label) !important;
             text-transform: uppercase; font-size: 11px !important; padding: 4px 10px !important;
@@ -222,6 +228,9 @@ $base = isset($base_path) ? $base_path : '';
         .status-pendente { background-color: #4a3311 !important; color: #f6ad55 !important; border: 1px solid #f6ad55 !important; }
         .status-concluido, .status-on { background-color: var(--success-bg) !important; color: var(--success-text) !important; border: 1px solid var(--success-text) !important; padding: 4px 10px !important; border-radius: var(--radius-pill) !important; }
         .status-atrasado, .status-off { background-color: var(--error-bg) !important; color: var(--error-text) !important; border: 1px solid var(--error-text) !important; padding: 4px 10px !important; border-radius: var(--radius-pill) !important; }
+
+        .status-aviso { background-color: rgba(18, 117, 226, 0.18) !important; color: #aac7ff !important; border: 1px solid var(--primary) !important; }
+        .detalhe-situacao { display: block; margin-top: 4px; font-size: 11px; color: var(--text-secondary); }
 
         /* Caixas de Alerta */
         .info-box { background-color: rgba(18, 117, 226, 0.1) !important; border-left: 4px solid var(--primary) !important; color: #aac7ff !important; border-radius: var(--radius-sm) !important; }
@@ -237,6 +246,88 @@ $base = isset($base_path) ? $base_path : '';
         .select2-results__option--highlighted[aria-selected] { background-color: var(--primary) !important; color: var(--on-primary) !important; }
 
         /* ========================================================
+           AVATAR (foto de perfil ou iniciais) E DESTAQUE DOS LOGS
+           ======================================================== */
+        .avatar { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; border-radius: 50%; background-color: var(--primary); color: var(--on-primary); font-family: var(--font-label); font-weight: bold; line-height: 1; object-fit: cover; overflow: hidden; }
+        .avatar-xs { width: 22px; height: 22px; font-size: 10px; }
+        .avatar-sm { width: 30px; height: 30px; font-size: 12px; }
+        .avatar-md { width: 40px; height: 40px; font-size: 15px; }
+        .avatar-lg { width: 56px; height: 56px; font-size: 20px; }
+        .avatar-xl { width: 110px; height: 110px; font-size: 38px; }
+        .log-var { color: var(--primary); font-weight: 600; }
+        .nome-com-avatar { display: inline-flex; align-items: center; gap: 8px; text-align: left; }
+
+        /* Barra de botões do topo das telas (Voltar / Cadastrar...): sempre alinhada à ESQUERDA */
+        .barra-acoes { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-start; align-items: center; margin-bottom: 15px; }
+        .barra-acoes .btn { margin: 0 !important; }
+
+        /* Botões dos filtros: mesma altura e mesmo tamanho de letra em todas as telas */
+        .box-filtro .btn-filtrar, .box-filtro .btn-limpar, .box-filtro button.btn-exportar[type="submit"] { display: inline-flex !important; align-items: center; justify-content: center; height: 38px; padding: 0 18px !important; box-sizing: border-box; font-size: 13px !important; line-height: 1; border-radius: 4px; white-space: nowrap; }
+
+        .barra-botoes-filtro { display: flex; gap: 10px; align-items: center; }
+
+        /* Botão que recolhe/abre os filtros (só aparece no celular) */
+        .btn-toggle-filtros { display: none; }
+
+        /* ========================================================
+           BASE PARA AS TELAS NOVAS (classe .pg-v2 no container)
+           ======================================================== */
+        .pg-v2 { max-width: 1150px; margin: 20px auto; }
+        .pg-v2 h2 { text-align: center; color: var(--primary); margin-top: 0; }
+        .pg-v2 h3 { color: var(--text-primary); margin: 24px 0 8px; }
+        .pg-v2 .btn { display: inline-block; padding: 8px 12px; text-decoration: none; font-weight: bold; box-sizing: border-box; }
+        .pg-v2 .box-filtro { padding: 15px; margin-bottom: 20px; display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+        .pg-v2 .filtro-grupo { display: flex; flex-direction: column; flex: 1; min-width: 180px; }
+        .pg-v2 .filtro-grupo label { margin-bottom: 5px; font-weight: bold; }
+        .pg-v2 .barra-botoes-filtro { width: 100%; display: flex; justify-content: flex-end; gap: 10px; margin-top: 5px; }
+        .pg-v2 .btn-filtrar, .pg-v2 .btn-limpar { padding: 10px 20px; font-weight: bold; border: none; cursor: pointer; text-decoration: none; border-radius: 4px; }
+        .pg-v2 .form-group { margin-bottom: 18px; }
+        .pg-v2 .form-group label { display: block; margin-bottom: 6px; font-weight: bold; }
+        .pg-v2 .form-group input, .pg-v2 .form-group select { width: 100%; box-sizing: border-box; }
+        .pg-v2 .form-group small { display: block; margin-top: 4px; color: var(--text-secondary); }
+        .pg-v2 table { margin-top: 12px; font-size: 14px; }
+        .pg-v2 th, .pg-v2 td { text-align: center; vertical-align: middle; }
+        .pg-v2 form button[type="submit"] { padding: 12px 20px; font-weight: bold; cursor: pointer; border: none; }
+
+        .kpis { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; }
+        .kpi { flex: 1 1 170px; box-sizing: border-box; background-color: var(--surface-low); border: 1px solid var(--outline); border-radius: var(--radius-card); padding: 14px; text-align: center; }
+        .kpi .kpi-valor { font-size: 24px; font-weight: bold; color: var(--text-primary); overflow-wrap: anywhere; }
+        .kpi .kpi-rotulo { font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--text-secondary); margin-top: 2px; }
+        .kpi.alerta .kpi-valor { color: var(--error-text); }
+        .kpi.sucesso-kpi .kpi-valor { color: #aac7ff; }
+        .btn-whats { background-color: #25d366 !important; color: #06311a !important; font-weight: bold; }
+        .btn-whats:hover { background-color: #1fb457 !important; }
+        .sem-telefone { font-size: 12px; color: var(--text-secondary); }
+
+        /* ========================================================
+           PAGINAÇÃO E BADGE DE ATRASOS
+           ======================================================== */
+        button.btn-exportar[type="submit"], button.btn-renovar[type="submit"] { background-color: var(--success-bg) !important; color: var(--success-text) !important; border: 1px solid var(--success-text) !important; padding: 10px 20px; font-weight: bold; cursor: pointer; border-radius: 4px; }
+        button.btn-exportar[type="submit"]:hover, button.btn-renovar[type="submit"]:hover { background-color: #12522f !important; }
+        button.btn-renovar[type="submit"] { padding: 8px 12px; font-size: 13px; }
+        .btn-historico { background-color: var(--tertiary) !important; color: var(--text-primary) !important; border: 1px solid var(--outline) !important; }
+        .grupo-acoes { display: flex; flex-wrap: wrap; justify-content: center; align-items: stretch; gap: 10px; width: 250px; max-width: 100%; margin: 0 auto; }
+        .grupo-acoes .btn, .grupo-acoes form.form-inline { flex: 0 1 calc(50% - 5px); min-width: 105px; box-sizing: border-box; margin: 0 !important; }
+        .grupo-acoes form.form-inline { display: block; }
+        .grupo-acoes .btn, .grupo-acoes form.form-inline .btn { display: flex !important; align-items: center; justify-content: center; width: 100%; min-height: 36px; padding: 6px 6px !important; font-size: 12px !important; letter-spacing: 0 !important; line-height: 1.2; text-align: center; }
+        .link-perfil { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+        .link-perfil:hover { color: var(--primary); }
+        /* Textos longos sem espaço (e-mails, por exemplo) quebram dentro da célula em vez de alargar a tabela */
+        td[data-label="E-mail"] { overflow-wrap: anywhere; }
+        .info-box { overflow-wrap: anywhere; }
+        td form.form-inline { display: inline; margin: 0; }
+        .badge-atraso { display: inline-block; min-width: 20px; padding: 1px 7px; margin-left: 4px; border-radius: 999px; background-color: var(--error-text); color: #1a0000; font-size: 12px; font-weight: bold; text-align: center; line-height: 18px; }
+        .nav-atrasos { white-space: nowrap; }
+
+        .paginacao { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; }
+        .paginacao-info { font-size: 13px; color: var(--text-secondary); }
+        .paginacao-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+        .pg-link { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; height: 38px; padding: 0 12px; box-sizing: border-box; border-radius: var(--radius-btn); border: 1px solid var(--outline); background-color: var(--surface-high); color: var(--text-primary) !important; text-decoration: none; font-size: 14px; }
+        a.pg-link:hover { background-color: var(--surface-highest); }
+        .pg-atual { background-color: var(--primary); color: var(--on-primary) !important; border-color: var(--primary); font-weight: bold; }
+        .pg-reticencias { color: var(--text-secondary); padding: 0 4px; }
+
+        /* ========================================================
            RESPONSIVO
            ======================================================== */
         /* Tablets e celulares (até 768px) */
@@ -247,13 +338,22 @@ $base = isset($base_path) ? $base_path : '';
             .select2-container { max-width: 100%; }
             body { font-size: 15px; line-height: 22px; }
 
-            /* --- Navbar: logo + links na 1ª linha, usuário logado na 2ª --- */
-            .navbar { flex-wrap: wrap; align-items: center; gap: 10px 8px; padding: 10px 16px; }
-            .nav-brand { order: 1; margin-right: auto; }
-            .navbar-links { display: contents; }
-            .navbar-links a { order: 2; display: inline-flex; align-items: center; min-height: 40px; padding: 8px 12px; }
-            .nav-user { order: 3; flex: 1 0 100%; box-sizing: border-box; text-align: center; line-height: 18px; overflow-wrap: anywhere; }
-            .logo-img { height: 40px; }
+            /* --- Navbar compacta: logo + botão ☰; o menu abre por baixo --- */
+            .navbar { flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px; }
+            .nav-brand { margin-right: auto; }
+            .logo-img { height: 38px; }
+            .nav-burger { display: inline-flex; align-items: center; justify-content: center; position: relative; width: 44px; height: 44px; box-sizing: border-box; border-radius: var(--radius-btn); border: 1px solid var(--outline); background-color: var(--surface-high); color: var(--text-primary); font-size: 22px; cursor: pointer; user-select: none; -webkit-tap-highlight-color: transparent; }
+            .nav-toggle:focus-visible + .nav-burger { outline: 2px solid var(--primary); }
+            .badge-burger { position: absolute; top: -6px; right: -6px; margin: 0; }
+            .navbar-links { display: none; flex: 1 0 100%; flex-direction: column; align-items: stretch; gap: 8px; padding-top: 10px; border-top: 1px solid var(--outline); }
+            .nav-toggle:checked ~ .navbar-links { display: flex; }
+            .navbar-links a { display: flex; align-items: center; min-height: 44px; box-sizing: border-box; padding: 10px 14px; font-size: 15px; background-color: var(--surface-low); border: 1px solid var(--outline); }
+            .navbar-links .nav-home { display: flex; }
+            .nav-user { justify-content: center; box-sizing: border-box; width: 100%; padding: 8px 12px; font-size: 13px; line-height: 18px; overflow-wrap: anywhere; }
+
+            /* --- Filtros recolhidos atrás de um botão --- */
+            button.btn-toggle-filtros[type="button"] { display: flex !important; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; margin: 0 0 12px 0; padding: 10px 16px !important; box-sizing: border-box; background-color: var(--surface-high) !important; color: var(--text-primary) !important; border: 1px solid var(--outline) !important; border-radius: var(--radius-btn); font-weight: bold; cursor: pointer; }
+            form.box-filtro.colapsavel:not(.aberto) { display: none !important; }
 
             /* --- Containers: respiro lateral e padding menor --- */
             .container, .recibo-card, .card-aviso { box-sizing: border-box; width: calc(100% - 24px) !important; margin: 12px auto !important; }
@@ -301,6 +401,10 @@ $base = isset($base_path) ? $base_path : '';
             .botoes { flex-direction: column !important; width: 100%; gap: 10px !important; }
             .botoes .btn { width: 100% !important; margin: 0 !important; }
 
+            /* --- Paginação --- */
+            .paginacao { justify-content: center; text-align: center; }
+            .paginacao-nav { justify-content: center; }
+
             /* --- Recibo de devolução --- */
             .linha { gap: 12px; align-items: baseline; }
             .linha > * { min-width: 0; overflow-wrap: anywhere; }
@@ -334,7 +438,7 @@ $base = isset($base_path) ? $base_path : '';
                 position: absolute; left: 14px; top: 10px;
                 width: calc(44% - 24px);
                 text-align: left;
-                font-family: var(--font-label); font-size: 11px; line-height: 20px;
+                font-family: var(--font-label); font-size: 12px; line-height: 20px;
                 text-transform: uppercase; letter-spacing: 0.5px;
                 color: var(--outline-light);
             }
@@ -346,10 +450,18 @@ $base = isset($base_path) ? $base_path : '';
             table td[data-label="Ações"] { display: flex !important; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 12px 14px !important; }
             table td[data-label="Ações"]::before { content: none; }
             table td[data-label="Ações"] .btn { flex: 1 1 120px; margin: 0 !important; }
+            table td[data-label="Ações"] form.form-inline { display: block; flex: 1 1 120px; }
+            table td[data-label="Ações"] .grupo-acoes { width: 100%; max-width: none; }
+            table td[data-label="Ações"] .grupo-acoes .btn, table td[data-label="Ações"] .grupo-acoes form.form-inline { flex: 1 1 calc(50% - 6px); min-width: 120px; }
+            table td[data-label="Ações"] .grupo-acoes .btn-whats { flex-basis: 100%; }
+            .link-perfil { display: inline-block; padding: 9px 0; }
+            .pg-link { min-width: 44px; height: 44px; }
+            table td[data-label="Ações"] form.form-inline .btn { width: 100%; }
         }
 
         /* Celulares pequenos (até 480px) */
         @media (max-width: 480px) {
+            .pg-extra { display: none; }
             .main-content { padding: 12px 8px; }
             .container, .recibo-card, .card-aviso { width: calc(100% - 16px) !important; margin: 8px auto !important; }
             .container, .card, .recibo-card, .card-aviso { padding: 14px !important; }
@@ -369,11 +481,17 @@ $base = isset($base_path) ? $base_path : '';
     </div>
     
     <?php if(isset($_SESSION['usuario_id'])): ?>
+        <!-- Menu compacto (celular): checkbox escondido + botão ☰, sem JavaScript -->
+        <input type="checkbox" id="nav-toggle" class="nav-toggle">
+        <label for="nav-toggle" class="nav-burger" aria-label="Abrir ou fechar o menu">☰<?php if ($qtd_atrasos > 0): ?><span class="badge-atraso badge-burger"><?= $qtd_atrasos ?></span><?php endif; ?></label>
+
         <div class="navbar-links">
             <?php 
                 $nome_perfil = ($_SESSION['perfil_acesso'] === 'Comum') ? 'Funcionário' : $_SESSION['perfil_acesso'];
             ?>
-            <span class="nav-user">👤 <?= htmlspecialchars($_SESSION['nome_usuario']) ?> - <?= htmlspecialchars($nome_perfil) ?></span>
+            <span class="nav-user"><?= avatar_html($_SESSION['usuario_id'], $_SESSION['nome_usuario'], 'xs', $base) ?> <?= htmlspecialchars($_SESSION['nome_usuario']) ?> - <?= htmlspecialchars($nome_perfil) ?></span>
+            <a href="<?= $base ?>index.php" class="nav-home">Home</a>
+            <a href="<?= $base ?>emprestimos/atrasos.php" class="nav-atrasos">Atrasos<?php if ($qtd_atrasos > 0): ?> <span class="badge-atraso"><?= $qtd_atrasos ?></span><?php endif; ?></a>
             <a href="<?= $base ?>usuarios/meu_perfil.php">Meu Perfil</a>
             <a href="<?= $base ?>index.php?sair=true" class="btn-sair">Logout</a>
         </div>
@@ -385,5 +503,30 @@ $base = isset($base_path) ? $base_path : '';
         $("table").wrap("<div class='table-responsive'></div>");
     });
 </script> -->
+
+<script>
+    // No celular, os filtros ficam recolhidos atrás de um botão (o CSS esconde/mostra; no desktop nada muda)
+    document.addEventListener('DOMContentLoaded', function () {
+        var params = new URLSearchParams(window.location.search);
+        var temFiltro = false;
+        params.forEach(function (valor, chave) {
+            if (chave !== 'pagina' && chave !== 'exportar' && valor !== '') { temFiltro = true; }
+        });
+        document.querySelectorAll('form.box-filtro').forEach(function (form) {
+            var botao = document.createElement('button');
+            botao.type = 'button';
+            botao.className = 'btn-toggle-filtros';
+            botao.textContent = temFiltro ? '🔎 Filtros aplicados (toque para editar)' : '🔎 Filtros e exportação';
+            botao.setAttribute('aria-expanded', temFiltro ? 'true' : 'false');
+            form.classList.add('colapsavel');
+            if (temFiltro) { form.classList.add('aberto'); }
+            form.parentNode.insertBefore(botao, form);
+            botao.addEventListener('click', function () {
+                var aberto = form.classList.toggle('aberto');
+                botao.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+            });
+        });
+    });
+</script>
 
 <div class="main-content">

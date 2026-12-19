@@ -102,6 +102,7 @@
 <div class="container">
     <h2>Cadastrar Novo Produto</h2>
     <form action="cadastrar.php" method="POST" enctype="multipart/form-data">
+        <?= csrf_field() ?>
         <div class="form-group">
             <label>Título da Obra *</label>
             <input type="text" id="titulo" name="titulo" placeholder="Ex: Star Wars II - O Ataque dos Clones / Duna" required>

@@ -20,9 +20,17 @@
     $status_membro = isset($_GET['status_membro']) ? $_GET['status_membro'] : '';
     $ordenacao = isset($_GET['ordenacao']) ? $_GET['ordenacao'] : 'padrao';
 
+    // Regras de renovação (configuráveis pelo Gerente)
+    $max_renovacoes = (int) config_get($pdo, 'max_renovacoes', 1);
+    $dias_renovacao = (int) config_get($pdo, 'dias_renovacao', 7);
+
+    $paginacao = array('linhas' => array(), 'total' => 0, 'pagina' => 1, 'total_paginas' => 1, 'por_pagina' => POR_PAGINA);
+
     try {
         // Constrói o SQL Dinâmico com JOINs (agora trazendo a categoria também)
-        $sql = "SELECT e.id, e.data_inicio, e.data_fim_prevista, e.data_devolucao, e.status, 
+        $sql = "SELECT e.id, e.data_inicio, e.data_fim_prevista, e.data_devolucao, e.status, e.renovacoes,
+                       e.valor_diaria_cobrado, e.multa_aplicada, " . SQL_VALOR_TOTAL . " AS valor_total,
+                       e.membro_id, e.produto_id,
                        m.nome AS membro_nome, m.cpf AS membro_cpf, m.status_ativo AS membro_status,
                        p.titulo AS produto_titulo, p.categoria AS produto_categoria, u.nome AS funcionario_nome
                 FROM emprestimos e
@@ -30,15 +38,18 @@
                 JOIN produtos p ON e.produto_id = p.id
                 JOIN usuarios u ON e.usuario_id = u.id
                 WHERE 1=1";
+        $params = array();
 
         // Filtro de Texto (Busca no Nome OU no CPF)
         if (!empty($busca)) {
             $sql .= " AND (m.nome ILIKE :busca OR m.cpf ILIKE :busca)";
+            $params['busca'] = "%$busca%";
         }
 
         // Filtro de Categoria do Produto
         if (!empty($categoria)) {
             $sql .= " AND p.categoria = :categoria";
+            $params['categoria'] = $categoria;
         }
         
         // Filtro de Status do Empréstimo
@@ -57,33 +68,49 @@
             $sql .= " AND m.status_ativo = false";
         }
 
-        // Aplica a lógica de ORDENAÇÃO dinâmica
+        // Aplica a lógica de ORDENAÇÃO dinâmica (o e.id no final garante uma ordem estável entre as páginas)
         if ($ordenacao === 'recente') {
-            $sql .= " ORDER BY e.data_inicio DESC";
+            $sql .= " ORDER BY e.data_inicio DESC, e.id DESC";
         } elseif ($ordenacao === 'alfabetica_cliente') {
-            $sql .= " ORDER BY m.nome ASC, e.data_inicio DESC";
+            $sql .= " ORDER BY m.nome ASC, e.data_inicio DESC, e.id DESC";
         } elseif ($ordenacao === 'alfabetica_produto') {
-            $sql .= " ORDER BY p.titulo ASC, e.data_inicio DESC";
+            $sql .= " ORDER BY p.titulo ASC, e.data_inicio DESC, e.id DESC";
         } else {
-            $sql .= " ORDER BY e.status ASC, e.data_fim_prevista ASC"; 
-        }
-                
-        $stmt = $pdo->prepare($sql);
-
-        // Binds dos parâmetros
-        if (!empty($busca)) {
-            $termo = "%$busca%";
-            $stmt->bindParam(':busca', $termo);
-        }
-        if (!empty($categoria)) {
-            $stmt->bindParam(':categoria', $categoria);
+            $sql .= " ORDER BY e.status ASC, e.data_fim_prevista ASC, e.id DESC"; 
         }
 
-        $stmt->execute();
-        $emprestimos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        // Exportação CSV (apenas Gerente): respeita os filtros e ignora a paginação
+        if (csv_solicitado()) {
+            $stmtCsv = $pdo->prepare($sql);
+            $stmtCsv->execute($params);
+            $linhas_csv = array();
+            foreach ($stmtCsv->fetchAll(PDO::FETCH_ASSOC) as $l) {
+                if ($l['status'] === 'Concluído') {
+                    $status_csv = 'Concluído';
+                } else {
+                    $status_csv = (strtotime(date('Y-m-d')) > strtotime($l['data_fim_prevista'])) ? 'Atrasado' : 'Pendente';
+                }
+                $linhas_csv[] = array(
+                    $l['id'], $l['membro_nome'], $l['membro_cpf'], $l['produto_titulo'], $l['produto_categoria'],
+                    data_br($l['data_inicio']), data_br($l['data_fim_prevista']), data_br($l['data_devolucao']),
+                    $status_csv, $l['funcionario_nome'],
+                    number_format($l['valor_diaria_cobrado'], 2, ',', ''), number_format($l['multa_aplicada'], 2, ',', ''),
+                    $l['renovacoes'], number_format($l['valor_total'], 2, ',', '')
+                );
+            }
+            $total_csv = csv_enviar('emprestimos_geekhub',
+                array('ID', 'Membro', 'CPF', 'Produto', 'Categoria', 'Data de Saída', 'Prazo', 'Devolução', 'Status', 'Funcionário', 'Diária Cobrada (R$)', 'Multa (R$)', 'Renovações', 'Valor Total (R$)'),
+                $linhas_csv);
+            registrarLog($pdo, $_SESSION['usuario_id'], 'Exportação de Dados', "Exportou $total_csv empréstimo(s) em CSV. Filtros: " . descrever_filtros(array('busca' => $busca, 'categoria' => $categoria, 'status do empréstimo' => $status_emp, 'situação do membro' => $status_membro)) . '.');
+            exit;
+        }
+
+        $paginacao = paginar($pdo, $sql, $params);
+        $emprestimos = $paginacao['linhas'];
     } catch (PDOException $e) {
-        echo "Erro ao buscar empréstimos: " . $e->getMessage();
-        $emprestimos = [];
+        error_log('Geek Hub - erro ao buscar emprestimos: ' . $e->getMessage());
+        echo "Erro ao buscar empréstimos. Tente novamente.";
+        $emprestimos = array();
     }
 
     $base_path = "../";
@@ -119,6 +146,8 @@
 
 <div class="container">
     <h2>Controle de Empréstimos</h2>
+
+    <?= flash_render() ?>
     
     <div class="barra-acoes">
         <a href="../index.php" class="btn btn-voltar">⬅️ Voltar ao Painel</a>
@@ -173,6 +202,9 @@
 
         <div class="barra-botoes-filtro">
             <a href="listar_emprestimos.php" class="btn-limpar">Limpar Filtros</a>
+            <?php if (eh_gerente()): ?>
+                <button type="submit" name="exportar" value="csv" class="btn-exportar" title="Baixa em CSV os empréstimos que correspondem aos filtros (sem filtros, baixa todos)">📥 Exportar CSV</button>
+            <?php endif; ?>
             <button type="submit" class="btn-filtrar">🔍 Aplicar Filtros</button>
         </div>
     </form>
@@ -219,29 +251,43 @@
                     <tr>
                         <td data-label="Cód">#<?= $emp['id'] ?></td>
                         <td data-label="Membro">
-                            <strong><?= htmlspecialchars($emp['membro_nome']) ?></strong><br>
+                            <strong><a href="../membros/perfil_membro.php?id=<?= (int) $emp['membro_id'] ?>" class="link-perfil"><?= htmlspecialchars($emp['membro_nome']) ?></a></strong><br>
                             <small style="color: #666;">CPF: <?= htmlspecialchars($emp['membro_cpf']) ?></small>
                             <?php if (!$emp['membro_status']): ?>
                                 <br><span style="color: #e53e3e; font-size: 11px; font-weight: bold;">(Inativo)</span>
                             <?php endif; ?>
                         </td>
                         <td data-label="Produto">
-                            <strong><?= htmlspecialchars($emp['produto_titulo']) ?></strong>
+                            <strong><a href="../produtos/perfil_produto.php?id=<?= (int) $emp['produto_id'] ?>" class="link-perfil"><?= htmlspecialchars($emp['produto_titulo']) ?></a></strong>
                         </td>
                         <td data-label="Categoria">
                             <span><?= htmlspecialchars($nome_categoria) ?></span>
                         </td>
                         <td data-label="Data Saída"><?= date('d/m/Y', strtotime($emp['data_inicio'])) ?></td>
-                        <td data-label="Prazo"><?= date('d/m/Y', strtotime($emp['data_fim_prevista'])) ?></td>
+                        <td data-label="Prazo">
+                            <?= date('d/m/Y', strtotime($emp['data_fim_prevista'])) ?>
+                            <?php if ((int) $emp['renovacoes'] > 0): ?>
+                                <br><small>🔁 renovado <?= (int) $emp['renovacoes'] ?>x</small>
+                            <?php endif; ?>
+                        </td>
                         <td data-label="Funcionário"><small><?= htmlspecialchars($emp['funcionario_nome']) ?></small></td>
                         <td data-label="Status"><span class="status <?= $classe_status ?>"><?= $status_visual ?></span></td>
                         <td data-label="Ações">
+<div class="grupo-acoes">
                             <?php if ($emp['status'] != 'Concluído'): ?>
                                 <a href="devolucao.php?id=<?= $emp['id'] ?>" class="btn btn-devolver">📦 Devolver</a>
+                                <?php if ($status_visual !== 'Atrasado' && $max_renovacoes > 0 && (int) $emp['renovacoes'] < $max_renovacoes): ?>
+                                    <form action="renovar.php" method="POST" class="form-inline">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="id_emprestimo" value="<?= (int) $emp['id'] ?>">
+                                        <button type="submit" class="btn btn-renovar" title="Prorroga o prazo em <?= $dias_renovacao ?> dia(s)">🔁 Renovar +<?= $dias_renovacao ?>d</button>
+                                    </form>
+                                <?php endif; ?>
                             <?php else: ?>
                                 <span style="color: #666; font-size: 12px;">Entregue em:<br><strong><?= date('d/m/Y', strtotime($emp['data_devolucao'])) ?></strong></span>
                             <?php endif; ?>
-                        </td>
+</div>
+</td>
                     </tr>
                 <?php endforeach; ?>
             <?php else: ?>
@@ -249,6 +295,8 @@
             <?php endif; ?>
         </tbody>
     </table>
+
+    <?= paginacao_html($paginacao) ?>
 </div>
 
 <?php 

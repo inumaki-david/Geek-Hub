@@ -12,33 +12,44 @@
     $busca = isset($_GET['busca']) ? trim($_GET['busca']) : '';
     $categoria = isset($_GET['categoria']) ? $_GET['categoria'] : '';
 
+    $paginacao = array('linhas' => array(), 'total' => 0, 'pagina' => 1, 'total_paginas' => 1, 'por_pagina' => POR_PAGINA);
+
     try {
-        $sql = "SELECT * FROM produtos WHERE 1=1"; 
+        $sql = "SELECT p.*, " . SQL_PRODUTO_RESERVAVEL . " AS reservavel FROM produtos p WHERE 1=1"; 
+        $params = array();
 
         if (!empty($busca)) {
             $sql .= " AND titulo ILIKE :busca"; 
+            $params['busca'] = "%$busca%";
         }
         if (!empty($categoria)) {
             $sql .= " AND categoria = :categoria";
+            $params['categoria'] = $categoria;
         }
         
         $sql .= " ORDER BY id DESC";
-        $stmt = $pdo->prepare($sql);
 
-        if (!empty($busca)) {
-            $termo = "%$busca%";
-            $stmt->bindParam(':busca', $termo);
-        }
-        if (!empty($categoria)) {
-            $stmt->bindParam(':categoria', $categoria);
+        // Exportação CSV (apenas Gerente): respeita os filtros e ignora a paginação
+        if (csv_solicitado()) {
+            $stmtCsv = $pdo->prepare($sql);
+            $stmtCsv->execute($params);
+            $linhas_csv = array();
+            foreach ($stmtCsv->fetchAll(PDO::FETCH_ASSOC) as $p) {
+                $linhas_csv[] = array($p['id'], $p['titulo'], $p['categoria'], $p['quantidade'],
+                                      number_format($p['valor_diaria'], 2, ',', ''), $p['disponivel'] ? 'Sim' : 'Não');
+            }
+            $total_csv = csv_enviar('acervo_geekhub', array('ID', 'Título', 'Categoria', 'Quantidade', 'Valor da Diária (R$)', 'Disponível'), $linhas_csv);
+            registrarLog($pdo, $_SESSION['usuario_id'], 'Exportação de Dados', "Exportou $total_csv produto(s) do acervo em CSV. Filtros: " . descrever_filtros(array('busca' => $busca, 'categoria' => $categoria)) . '.');
+            exit;
         }
 
-        $stmt->execute();
-        $produtos = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $paginacao = paginar($pdo, $sql, $params);
+        $produtos = $paginacao['linhas'];
 
     } catch (PDOException $e) {
-        echo "Erro ao buscar produtos: " . $e->getMessage();
-        $produtos = [];
+        error_log('Geek Hub - erro ao buscar produtos: ' . $e->getMessage());
+        echo "Erro ao buscar produtos. Tente novamente.";
+        $produtos = array();
     }
 
     $base_path = "../"; 
@@ -74,7 +85,7 @@
     .btn-voltar { background-color: #6c757d; }
     .btn-editar { background-color: #007bff; }
     .btn-excluir { background-color: #dc3545; }
-    .container > div { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    .container > div { display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-start; }
 
     /* --- FORMULÁRIO DE FILTRO --- */
     .box-filtro { 
@@ -126,8 +137,13 @@
                 <option value="Outro" <?= $categoria == 'Outro' ? 'selected' : '' ?>>Outro Produto Geek</option>
             </select>
         </div>
-        <button type="submit" class="btn-filtrar">🔍Filtrar</button>
-        <a href="listar.php" class="btn-limpar">Limpar</a>
+        <div class="barra-botoes-filtro">
+            <a href="listar.php" class="btn-limpar">Limpar</a>
+            <?php if (eh_gerente()): ?>
+                <button type="submit" name="exportar" value="csv" class="btn-exportar" title="Baixa em CSV o acervo que corresponde aos filtros (sem filtros, baixa tudo)">📥 Exportar CSV</button>
+            <?php endif; ?>
+            <button type="submit" class="btn-filtrar">🔍 Filtrar</button>
+        </div>
     </form>
 
     <table>
@@ -163,7 +179,7 @@
                                 Sem Imagem
                             <?php endif; ?>
                         </td>
-                        <td data-label="Título"><?= htmlspecialchars($produto['titulo']) ?></td>
+                        <td data-label="Título"><a href="perfil_produto.php?id=<?= (int) $produto['id'] ?>" class="link-perfil"><?= htmlspecialchars($produto['titulo']) ?></a></td>
                         <td data-label="Categoria"><?= htmlspecialchars($nome_categoria) ?></td>
                         <td data-label="Quantidade"><?= $produto['quantidade'] ?></td>
                         <td data-label="Valor Diária">R$ <?= number_format($produto['valor_diaria'], 2, ',', '.') ?></td>
@@ -175,11 +191,17 @@
                             <?php endif; ?>
                         </td>
                         <td data-label="Ações">
+<div class="grupo-acoes">
+                            <a href="perfil_produto.php?id=<?= (int) $produto['id'] ?>" class="btn btn-historico">Histórico</a>
+                            <?php if (!empty($produto['reservavel'])): ?>
+                                <a href="../reservas/nova_reserva.php?produto_id=<?= (int) $produto['id'] ?>" class="btn btn-historico">⏳ Reservar</a>
+                            <?php endif; ?>
                             <a href="editar.php?id=<?= $produto['id'] ?>" class="btn btn-editar">Editar</a>
                             <?php if ($_SESSION['perfil_acesso'] === 'Gerente'): ?>
                                 <a href="excluir.php?id=<?= $produto['id'] ?>" class="btn btn-excluir">Excluir</a>
                             <?php endif; ?>
-                        </td>
+</div>
+</td>
                     </tr>
                 <?php endforeach; ?>
             <?php else: ?>
@@ -189,6 +211,8 @@
             <?php endif; ?>
         </tbody>
     </table>
+
+    <?= paginacao_html($paginacao) ?>
 </div>
 
 <?php

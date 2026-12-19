@@ -125,6 +125,7 @@
 <div class="container">
     <h2>Editar Produto</h2>
     <form action="editar.php?id=<?= $produto['id'] ?>" method="POST" enctype="multipart/form-data">
+        <?= csrf_field() ?>
         <input type="hidden" name="id" value="<?= $produto['id'] ?>">
         <input type="hidden" name="imagem_atual" value="<?= htmlspecialchars($produto['imagem_capa']) ?>">
         

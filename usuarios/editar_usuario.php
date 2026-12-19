@@ -72,6 +72,7 @@
     <h2>Editar Usuário</h2>
     <?= $mensagem ?>
     <form action="editar_usuario.php?id=<?= $usuario['id'] ?>" method="POST">
+        <?= csrf_field() ?>
         <input type="hidden" name="id" value="<?= $usuario['id'] ?>">
 
         <div class="form-group">

@@ -155,6 +155,7 @@
     <div class="titulo-destaque">"<?= htmlspecialchars($produto['titulo']) ?>"</div>
 
     <form action="excluir.php" method="POST">
+        <?= csrf_field() ?>
         <input type="hidden" name="id" value="<?= $produto['id'] ?>">
 
         <div class="box-interativa">

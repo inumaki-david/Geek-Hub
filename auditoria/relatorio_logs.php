@@ -55,7 +55,7 @@
         }
 
         // Ordena para que as ações mais recentes fiquem no topo
-        $sql .= " ORDER BY l.data_hora DESC";
+        $sql .= " ORDER BY l.data_hora DESC, l.id DESC";
 
         $stmt = $pdo->prepare($sql);
 
@@ -65,10 +65,16 @@
         if (!empty($data_inicio)) $stmt->bindValue(':data_inicio', $data_inicio);
         if (!empty($data_fim)) $stmt->bindValue(':data_fim', $data_fim);
 
-        $stmt->execute();
+        // Os mesmos filtros, em formato de array, para a paginação
+        $params = array();
+        if (!empty($busca)) $params['busca'] = "%$busca%";
+        if (!empty($usuario_filtro)) $params['usuario_filtro'] = $usuario_filtro;
+        if (!empty($data_inicio)) $params['data_inicio'] = $data_inicio;
+        if (!empty($data_fim)) $params['data_fim'] = $data_fim;
 
-        // ===== EXPORTAÇÃO CSV (respeita os mesmos filtros da tela) =====
+        // ===== EXPORTAÇÃO CSV (respeita os mesmos filtros da tela e ignora a paginação) =====
         if (isset($_GET['exportar']) && $_GET['exportar'] === 'csv') {
+            $stmt->execute();
             $nome_arquivo = 'auditoria_geekhub_' . date('Y-m-d_His') . '.csv';
 
             // Descarta qualquer saída anterior para o arquivo sair limpo
@@ -90,7 +96,7 @@
                     $linha['id'],
                     date('d/m/Y', strtotime($linha['data_hora'])),
                     date('H:i:s', strtotime($linha['data_hora'])),
-                    csvSeguro($linha['funcionario_nome'] ?: 'Usuário Excluído'),
+                    csvSeguro($linha['funcionario_nome'] ?: (($linha['acao'] === 'Reserva Expirada') ? 'Sistema (automático)' : 'Usuário Excluído')),
                     csvSeguro($linha['acao']),
                     csvSeguro($linha['descricao'])
                 ], $delimitador, '"', '');
@@ -118,11 +124,14 @@
             exit;
         }
 
-        $logs = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $paginacao = paginar($pdo, $sql, $params);
+        $logs = $paginacao['linhas'];
 
     } catch (PDOException $e) {
-        echo "Erro ao carregar auditoria: " . $e->getMessage();
+        error_log('Geek Hub - erro ao carregar auditoria: ' . $e->getMessage());
+        echo "Erro ao carregar a auditoria. Tente novamente.";
         $logs = [];
+        $paginacao = array('linhas' => array(), 'total' => 0, 'pagina' => 1, 'total_paginas' => 1, 'por_pagina' => POR_PAGINA);
     }
 
     $base_path = "../";
@@ -165,7 +174,9 @@
         Rastreie todas as ações críticas executadas pelos funcionários no Geek Hub.
     </p>
 
-    <a href="../index.php" class="btn btn-voltar">⬅️ Voltar ao Painel</a>
+    <div class="barra-acoes">
+        <a href="../index.php" class="btn btn-voltar">⬅️ Voltar ao Painel</a>
+    </div>
 
     <form method="GET" action="relatorio_logs.php" class="box-filtro">
         
@@ -224,7 +235,7 @@
                             <?php if ($log['funcionario_nome']): ?>
                                 <strong style="color: var(--primary);"><?= htmlspecialchars($log['funcionario_nome']) ?></strong>
                             <?php else: ?>
-                                <span>Usuário Excluído</span>
+                                <span><?= ($log['acao'] === 'Reserva Expirada') ? 'Sistema (automático)' : 'Usuário Excluído' ?></span>
                             <?php endif; ?>
                         </td>
                         <td data-label="Ação">
@@ -233,7 +244,7 @@
                             </span>
                         </td>
                         <td data-label="Detalhes">
-                            <?= htmlspecialchars($log['descricao']) ?>
+                            <?= log_destacar($log['descricao']) ?>
                         </td>
                     </tr>
                 <?php endforeach; ?>
@@ -246,6 +257,8 @@
             <?php endif; ?>
         </tbody>
     </table>
+
+    <?= paginacao_html($paginacao) ?>
 </div>
 
 <?php 

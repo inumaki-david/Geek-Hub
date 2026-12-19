@@ -47,7 +47,7 @@ CREATE DATABASE geekhub_db;
 # Supondo que você esteja na raiz do projeto clonado
 cd db
 
-# Restaura o banco de dados
+# Restaura o banco de dados 
 psql -U postgres -d geekhub_db -f dump_geekhub.sql
 
 # Volte para a raiz do projeto
@@ -84,6 +84,90 @@ Utilize essas informações para entrar no sistema.
 
 **E-mail**: `davi@geekhub.com` 
 **Senha**: `1234`
+
+---
+
+## Estrutura de Pastas e Arquivos
+
+### Descrição Resumida
+
+O **Geek Hub** é organizado em **módulos por pasta**: cada pasta reúne as telas de uma área do negócio (acervo, membros, empréstimos, reservas...). Todas as páginas PHP seguem o mesmo padrão: abrem a sessão, incluem `connect.php` (que já carrega o `helpers.php`), validam o login e o perfil, processam o formulário (POST) e, por fim, incluem `header.php` e `footer.php` para montar a tela. O visual (incluindo o layout responsivo) fica centralizado no `header.php`.
+
+### Árvore de Diretórios
+
+```text
+Geek-Hub/
+├── index.php                      # Tela inicial: painel do usuário, dashboard (indicadores e gráficos) e ações rápidas
+├── login.php                      # Autenticação: senha criptografada, bloqueio por tentativas e sessão segura
+├── header.php                     # Cabeçalho comum: menu, avatar, contador de atrasos e todo o CSS compartilhado (inclui o responsivo)
+├── footer.php                     # Rodapé comum e carregamento dos scripts (jQuery e Select2)
+├── connect.php                    # Conexão PDO com o PostgreSQL, fuso horário e a função registrarLog() da auditoria
+├── helpers.php                    # Funções compartilhadas: CSRF, paginação, configurações, WhatsApp, CSV, avatar, reservas, e-mail e limite de dias
+├── README.md                      # Documentação do projeto (este arquivo)
+├── CHANGELOG.md                   # Histórico das versões e alterações
+├── .gitignore                     # Ignora uploads/perfis/ (fotos dos usuários são dados pessoais)
+│
+├── assets/                        # Imagens fixas da interface
+│   ├── background.svg             #   Papel de parede
+│   ├── logo.svg                   #   Logo do menu
+│   └── logo-login.svg             #   Logo da tela de login
+│
+├── auditoria/
+│   └── relatorio_logs.php         # Relatório de auditoria: filtros, valores em destaque e exportação CSV (somente Gerente)
+│
+├── configuracoes/
+│   └── configuracoes.php          # Parâmetros do sistema: multa, limite de dias de aluguel, renovações e prazo de retirada (somente Gerente)
+│
+├── db/                            # Banco de dados (PostgreSQL)
+│   ├── dump_geekhub.sql           #   Dump completo (estrutura + dados de exemplo): é o arquivo usado na instalação
+│   ├── dump_geekhub2.sql          #   Cópia idêntica do dump
+│   ├── comando_postgres.sql       #   Script da estrutura inicial das tabelas (versão original, anterior às reservas e configurações)
+│   └── Untitled-1.pgsql           #   Rascunho de consultas SQL (não é usado pelo sistema)
+│
+├── docs/
+│   └── screenshots/               # Capturas de tela exibidas no README (lista de nomes em LEIAME.md)
+│
+├── emprestimos/                   # Aluguéis e devoluções
+│   ├── listar_emprestimos.php     #   Listagem com filtros, paginação, exportação CSV e botão de renovar
+│   ├── novo_emprestimo.php        #   Novo empréstimo (valida estoque, membro ativo, fila de reservas e limite de dias)
+│   ├── devolucao.php              #   Recibo e devolução (multa recalculada no servidor)
+│   ├── renovar.php                #   Renovação do prazo (apenas processa o POST)
+│   └── atrasos.php                #   Atrasos com filtros e cobrança pelo WhatsApp
+│
+├── membros/                       # Clientes da locadora
+│   ├── listar_membros.php         #   Listagem com busca (nome, CPF ou e-mail), paginação e exportação CSV
+│   ├── cadastrar_membro.php       #   Cadastro (nome, CPF, telefone e e-mail validado)
+│   ├── editar_membro.php          #   Edição dos dados e do status (ativo/inativo)
+│   ├── excluir_membro.php         #   Exclusão com confirmação por senha
+│   └── perfil_membro.php          #   Histórico de empréstimos e reservas do membro
+│
+├── produtos/                      # Acervo (filmes, jogos, mangás e outros)
+│   ├── listar.php                 #   Listagem com filtros, paginação e exportação CSV
+│   ├── cadastrar.php              #   Cadastro com upload da capa
+│   ├── editar.php                 #   Edição do produto e da capa
+│   ├── excluir.php                #   Baixa de estoque/exclusão com confirmação por senha
+│   └── perfil_produto.php         #   Histórico do título e lista de espera
+│
+├── relatorios/
+│   └── receita.php                # Receita e multas por período, com exportação CSV (somente Gerente)
+│
+├── reservas/                      # Lista de espera de títulos indisponíveis
+│   ├── listar_reservas.php        #   Fila, situação e prazo de retirada de cada reserva
+│   ├── nova_reserva.php           #   Nova reserva (só títulos sem estoque e emprestados no momento)
+│   ├── avisar_reserva.php         #   Aviso pelo WhatsApp com confirmação; só então o prazo de retirada começa a contar
+│   └── cancelar_reserva.php       #   Cancelamento com confirmação por senha
+│
+├── usuarios/                      # Funcionários do sistema
+│   ├── listar_usuarios.php        #   Listagem de usuários (somente Gerente)
+│   ├── cadastrar_usuario.php      #   Cadastro de usuário e perfil de acesso
+│   ├── editar_usuario.php         #   Edição, bloqueio e reativação de acesso
+│   ├── excluir_usuario.php        #   Confirmação do bloqueio/reativação por senha
+│   └── meu_perfil.php             #   Dados, senha e foto de perfil do usuário logado
+│
+└── uploads/                       # Arquivos enviados pelos usuários
+    ├── capas/                     #   Capas dos produtos
+    └── perfis/                    #   Fotos de perfil (usuario_<id>.jpg/png/webp), ignorada pelo Git
+```
 
 ---
 
@@ -130,6 +214,17 @@ O sistema deve realizar as seguintes funções principais:
 * Registar automaticamente um log de auditoria para ações críticas (cadastro, edição, exclusão e empréstimos).
 * Consultar painel de auditoria de logs (exclusivo para Gerentes).
 * Exportar os logs de auditoria em arquivo CSV (todos ou apenas os filtrados), exclusivo para Gerentes.
+* Exibir um dashboard com empréstimos em andamento, atrasados, itens mais alugados e receita do mês.
+* Alertar sobre empréstimos atrasados no menu e cobrar o cliente pelo WhatsApp com mensagem pronta.
+* Exportar empréstimos, membros e acervo em CSV, e consultar a receita e as multas por período (Gerentes).
+* Renovar empréstimos dentro das regras definidas (prazo, limite de renovações e fila de espera).
+* Consultar o histórico de empréstimos de cada membro e de cada título do acervo.
+* Reservar títulos indisponíveis, mantendo uma lista de espera por ordem de chegada.
+* Configurar a taxa fixa de multa e as regras de renovação (Gerentes).
+* Navegar pelas listagens com paginação.
+* Enviar uma foto de perfil (sem foto, o sistema mostra um avatar com as iniciais do nome e sobrenome).
+* Avisar o cliente pelo WhatsApp quando um título reservado ficar disponível e confirmar o aviso: o prazo para retirada (padrão: 3 dias) só começa a contar depois da confirmação, e as reservas vencidas são canceladas automaticamente.
+* Ver a saudação (Bom dia, Boa tarde, Boa noite) de acordo com o horário local do usuário.
 
 #### 2.3 Características dos Usuários
 | Usuário | Descrição |
@@ -183,6 +278,25 @@ O sistema deve realizar as seguintes funções principais:
 | **RF19** | Painel de Auditoria | O sistema deve fornecer um painel exclusivo para o Gerente consultar e filtrar (por data, usuário ou palavra-chave) os logs de ações do sistema. | Alta |
 | **RF20** | Bloqueio de Usuários | O sistema deve permitir que um Gerente inative/bloqueie o acesso de outros funcionários sem excluí-los do banco de dados. | Alta |
 | **RF21** | Exportação de Logs em CSV | O sistema deve permitir que o Gerente exporte os logs de auditoria em um arquivo CSV, podendo baixar todos os registros ou apenas os que correspondem aos filtros aplicados (palavra-chave, funcionário e período). O arquivo deve conter o ID, a data, a hora, o funcionário, a ação e os detalhes de cada log. | Média |
+
+#### Módulo de Operação Avançada e Relatórios
+| ID | Título | Descrição | Prioridade |
+| :--- | :--- | :--- | :--- |
+| **RF22** | Dashboard | A tela inicial deve exibir indicadores de empréstimos em andamento, vencendo hoje, atrasados e reservas aguardando, além de gráficos dos itens mais alugados e (para o Gerente) da receita dos últimos 6 meses. | Média |
+| **RF23** | Alerta de Atrasos e Cobrança | O menu deve mostrar um contador de empréstimos atrasados e uma tela dedicada com a multa atual de cada um, com botão que abre o WhatsApp do membro (link `wa.me`) com a mensagem de cobrança já preenchida. | Alta |
+| **RF24** | Exportação de Empréstimos, Membros e Acervo | O Gerente deve poder exportar em CSV as listagens de empréstimos, membros e acervo, respeitando os filtros aplicados na tela. | Média |
+| **RF25** | Relatório de Receita e Multas | O Gerente deve poder consultar, por período de devolução, o total recebido, o valor dos aluguéis, as multas e a lista de devoluções, com opção de exportar em CSV. | Média |
+| **RF26** | Renovação de Empréstimo | O sistema deve permitir prorrogar o prazo de um empréstimo em andamento, respeitando as regras da RN14. | Média |
+| **RF27** | Histórico de Membros e Produtos | O sistema deve exibir o perfil de cada membro (empréstimos, atrasos, multas) e de cada produto (quantas vezes saiu, quem alugou, fila de espera). | Média |
+| **RF28** | Reservas / Lista de Espera | O sistema deve permitir reservar títulos indisponíveis, listar a fila por ordem de chegada, avisar o membro (WhatsApp) quando chegar sua vez, convertê-la em empréstimo e cancelá-la (o cancelamento exige a confirmação da senha de quem está logado). | Média |
+| **RF29** | Configurações do Sistema | O Gerente deve poder alterar a taxa fixa de multa, o limite máximo de dias de aluguel, o máximo de renovações, os dias acrescentados em cada renovação e o prazo de retirada de um título reservado. | Média |
+| **RF30** | Paginação | As listagens (acervo, membros, empréstimos, usuários, auditoria, reservas, atrasos e históricos) devem ser paginadas, mantendo os filtros ao trocar de página. | Média |
+| **RF31** | Foto de Perfil | Cada usuário deve poder enviar, trocar e remover a sua foto de perfil (JPG, PNG ou WEBP, até 2 MB) em "Meu Perfil". Sem foto, o sistema deve exibir automaticamente um avatar com as iniciais do nome e do sobrenome. O avatar aparece no menu, no painel inicial e na lista de usuários. | Baixa |
+| **RF32** | Saudação pelo Horário Local | O painel inicial deve saudar o usuário conforme o horário local do aparelho: "Bom dia" (05h às 11h59), "Boa tarde" (12h às 17h59) e "Boa noite" (18h às 04h59). | Baixa |
+| **RF33** | Aviso de Reserva com Confirmação | Quando um título reservado ficar disponível, o sistema deve sinalizar o cliente que é o próximo a ser avisado e oferecer uma tela com a mensagem de WhatsApp pronta. O sistema deve perguntar explicitamente se o funcionário já avisou o cliente pelo WhatsApp; somente após a confirmação ("Sim, já avisei") o prazo de retirada começa a contar. | Alta |
+| **RF34** | Cancelamento Automático de Reservas Vencidas | Passado o prazo de retirada (padrão: 3 dias, ajustável pelo Gerente) sem que o empréstimo seja feito, a reserva deve ser cancelada automaticamente, registrada na auditoria (como ação do "Sistema") e o próximo da fila deve ser sinalizado como o próximo a ser avisado. | Alta |
+| **RF35** | E-mail do Membro | O cadastro e a edição de membros devem ter o campo e-mail, com validação de formato (nome@dominio.com) e verificação de unicidade (dois membros não podem ter o mesmo e-mail, sem diferenciar maiúsculas de minúsculas). O e-mail é obrigatório no cadastro; membros antigos, sem e-mail, podem ser completados na edição. O e-mail aparece na listagem, no perfil e na exportação CSV, e pode ser usado na busca de membros. | Média |
+| **RF36** | Limite de Dias de Aluguel | O Gerente deve poder definir o número máximo de dias de um aluguel. O sistema deve impedir novos empréstimos (e renovações) cujo período ultrapasse esse limite, exibindo uma mensagem clara com o limite e a data máxima de devolução permitida. | Alta |
 ---
 
 ### 3.2 Requisitos Não Funcionais
@@ -206,10 +320,14 @@ O sistema deve realizar as seguintes funções principais:
 | :--- | :--- | :--- | :--- |
 | **RNF07** | Interface Intuitiva | A interface gráfica (HTML/CSS) deve ser simples, limpa e padronizada, garantindo que os funcionários consigam operar o sistema (cadastros e empréstimos) com o mínimo de treinamento prévio. | Média |
 | **RNF08** | Processamento Seguro de Imagens | O upload de capas de produtos deve restringir rigorosamente os formatos de arquivo permitidos (ex: JPG, PNG, WEBP) e limitar o tamanho máximo de envio (ex: 2MB) via PHP, renomeando o arquivo com um hash único antes de salvá-lo no diretório físico do servidor para evitar conflitos e execução de scripts maliciosos. | Alta |
-| **RNF09** | Responsividade | O layout de todas as telas deve se adaptar a diferentes tamanhos de tela (monitores de balcão, tablets e smartphones), sem rolagem horizontal. Em telas pequenas, o menu superior deve ser compacto, as tabelas devem ser exibidas como cartões (um por registro) e os campos e botões devem ter área de toque adequada, facilitando o uso pelos funcionários enquanto verificam o acervo nas prateleiras. | Média |
+| **RNF09** | Responsividade | O layout de todas as telas deve se adaptar a monitores, tablets e smartphones, sem rolagem horizontal. Em telas pequenas: menu compacto (botão ☰), tabelas exibidas como cartões, filtros recolhidos atrás de um botão, ações rápidas da tela inicial antes do dashboard, campos com 16px (evita o zoom do iPhone) e botões com área de toque de pelo menos 44px. | Média |
 | **RNF10** | Feedback do Sistema | O sistema deve fornecer mensagens de aviso claras e objetivas em caso de erro, sucesso ou validação negada (ex: "Produto excluído com sucesso" ou "Acesso negado"). | Média |
 | **RNF11** | Design System Global | O sistema deve utilizar uma padronização visual global baseada no "Ubuntu Dynamic Dark", aplicando variáveis CSS de cores tonais para conforto visual. | Alta | 
 | **RNF12** | Formato e Segurança do CSV | O arquivo exportado deve usar codificação UTF-8 com BOM e o ponto e vírgula (;) como separador, para abrir corretamente no Excel em português, com os acentos preservados. Textos iniciados por =, +, - ou @ devem receber um apóstrofo na frente, evitando a execução de fórmulas maliciosas na planilha. | Média |
+| **RNF13** | Proteção contra CSRF | Todo formulário que altera dados (POST) deve conter um token CSRF por sessão, validado automaticamente no servidor antes de qualquer processamento. Requisições sem token válido são bloqueadas (HTTP 403). | Alta |
+| **RNF14** | Autenticação Reforçada | Após o login, o ID de sessão deve ser regenerado. Após 5 tentativas falhas para o mesmo e-mail (ou 20 para o mesmo IP) em 15 minutos, novas tentativas são bloqueadas temporariamente. Erros internos não devem exibir detalhes do banco ao usuário. | Alta |
+| **RNF15** | Cálculos no Servidor | Valores financeiros (multa, total a pagar) e identificadores relacionados (produto, membro) devem ser sempre lidos e recalculados no servidor a partir do banco, nunca confiados ao que vem do formulário. | Alta |
+| **RNF16** | Fuso Horário | PHP e PostgreSQL devem operar no fuso America/Sao_Paulo, para que datas, prazos, multas e a saudação não "virem o dia" por diferença de fuso (o PHP usa UTC quando nenhum fuso é configurado). | Alta |
 ---
 
 ### 3.3 Regras de Negócio
@@ -234,6 +352,17 @@ O sistema deve realizar as seguintes funções principais:
 | **RN11** | Autenticação Dupla para Deletes | Para efetivar a exclusão de qualquer registro (membro ou produto), não basta estar logado como Gerente; o sistema deve exigir a digitação da senha novamente na tela de exclusão. | 
 | **RN12** | Integridade da Auditoria | Se um usuário for excluído, os seus rastros de auditoria devem permanecer no banco (ON DELETE SET NULL) para garantir rastreabilidade vitalícia. | 
 | **RN13** | Rastreio das Exportações | Toda exportação de logs deve ser registrada na própria auditoria, informando o Gerente responsável, a quantidade de registros exportados e os filtros utilizados. Apenas usuários com o perfil "Gerente" podem exportar. | 
+
+#### Módulo de Renovações, Reservas e Multas
+| ID | Título | Regra |
+| :--- | :--- | :--- |
+| **RN14** | Regras de Renovação | Um empréstimo só pode ser renovado se: (1) ainda estiver no prazo (não atrasado); (2) não tiver atingido o máximo de renovações configurado (padrão: 1); (3) o membro estiver ativo e sem outro empréstimo atrasado; (4) não houver ninguém na lista de espera pelo título. Cada renovação soma os dias configurados (padrão: 7) ao prazo. |
+| **RN15** | Fila de Reservas | Só se reserva título sem estoque e que esteja emprestado no momento (títulos disponíveis devem ser emprestados direto, e títulos fora de circulação não aparecem para reserva). Cada membro pode ter uma reserva aguardando por título. Havendo reservas, apenas os primeiros da fila (na quantidade de unidades disponíveis) podem retirar o título; ao emprestar, a reserva passa a "Atendida". |
+| **RN16** | Taxa de Multa Configurável | A multa por atraso é calculada na devolução como (dias de atraso x diária congelada) + taxa fixa, e a taxa fixa é definida pelo Gerente (padrão: R$ 5,00). Alterações valem apenas para devoluções futuras. |
+| **RN17** | Exportações Restritas | A exportação de dados (CSV) é exclusiva do perfil "Gerente", pois contém dados pessoais (CPF, telefone) e financeiros. Cada exportação é registrada na auditoria. |
+| **RN18** | Prazo de Retirada da Reserva | A reserva fica "Aguardando" até o empréstimo ser feito. Quando o título está disponível para o membro (posição na fila dentro do estoque), ele deve ser avisado pelo WhatsApp. O prazo de retirada (padrão: 3 dias) começa a contar apenas quando o funcionário confirma que avisou o cliente e termina no fim do último dia. Vencido o prazo, a reserva é cancelada automaticamente (motivo: "Prazo de retirada expirado") e o próximo da fila passa a ser o próximo a ser avisado. |
+| **RN19** | Limite Máximo de Dias de Aluguel | O período de um aluguel (de hoje até a data de devolução prevista, mínimo de 1 dia) não pode ser maior que o limite definido pelo Gerente (padrão: 30 dias). A regra é validada no servidor, no momento de registrar o empréstimo, e vale também para cada renovação: os dias de cada renovação não podem ser maiores que o limite. A data de devolução não pode ser anterior a hoje. |
+| **RN20** | E-mail Único do Membro | O e-mail do membro deve ter formato válido e ser único no sistema, ignorando maiúsculas e minúsculas (o sistema grava sempre em minúsculas). Cadastros antigos podem ficar sem e-mail até serem editados. |
 ---
 
 ## 4. Estruturação do Banco de Dados 
@@ -259,6 +388,8 @@ O sistema utiliza um banco de dados relacional composto por 5 tabelas principais
 | *`cpf`* | VARCHAR(14) | UNIQUE, NOT NULL | Documento de identificação. |
 | *`telefone`* | VARCHAR(20) | | Telefone para contato. |
 | *`status_ativo`* | BOOLEAN | DEFAULT TRUE | `true` = Ativo, `false` = Inativo/Bloqueado (RN03). |
+| *`email`* | VARCHAR(100) | NULL, ÚNICO (sem diferenciar maiúsculas/minúsculas) | E-mail do membro, gravado em minúsculas (RF35, RN20). Cadastros antigos podem ficar sem e-mail. |
+
 ---
 #### ENTIDADE: *`produtos`* (Acervo)
 *Armazena as informações de filmes, jogos, mangás e outros itens.*
@@ -286,6 +417,7 @@ O sistema utiliza um banco de dados relacional composto por 5 tabelas principais
 | *`valor_diaria_cobrado`* | DECIMAL(10,2) | NOT NULL | Preço da diária congelado no momento da saída (RN09). | 
 | *`multa_aplicada`* | DECIMAL(10,2) | DEFAULT 0.00 | Valor da multa caso haja atraso na entrega (RF17). |
 | *`status`* | VARCHAR(20) | DEFAULT 'Pendente' | Situação: 'Pendente', 'Concluído', 'Atrasado'. |
+| *`renovacoes`* | INT | NOT NULL, DEFAULT 0 | Quantas vezes o prazo já foi prorrogado (RN14). |
 ---
 #### ENTIDADE: *`logsAuditoria`* (Trilha de Rastreio)
 *Entidade responsável por rastrear todas as ações sensíveis realizadas no sistema.*
@@ -296,6 +428,36 @@ O sistema utiliza um banco de dados relacional composto por 5 tabelas principais
 | *`acao`* | VARCHAR(100) | NOT NULL | Tipo da ação (Ex: Novo Empréstimo, Exclusão). |
 | *`descricao`* | TEXT | NOT NULL | Detalhes da ação, com os nomes dos envolvidos (RF18). |
 | *`data_hora`* | TIMESTAMP | DEFAULT CURRENT_TIMESTAMP | Momento exato em que a ação ocorreu. |
+---
+
+#### ENTIDADE: *`reservas`* (Lista de Espera)
+*Entidade que registra os membros aguardando um título indisponível.*
+| Campo | Tipo | Restrições | Descrição |
+| :--- | :--- | :--- | :--- |
+| *`id`* | SERIAL | PRIMARY KEY | Identificador da reserva. |
+| *`membro_id`* | INT | FOREIGN KEY, ON DELETE CASCADE | Membro que está esperando. |
+| *`produto_id`* | INT | FOREIGN KEY, ON DELETE CASCADE | Título reservado. |
+| *`usuario_id`* | INT | FOREIGN KEY, ON DELETE SET NULL | Funcionário que registrou a reserva. |
+| *`criada_em`* | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Define a ordem da fila (RN15). |
+| *`status`* | VARCHAR(20) | CHECK ('Aguardando', 'Atendida', 'Cancelada') | Situação da reserva. Há um índice único que impede duas reservas "Aguardando" do mesmo membro para o mesmo título. |
+| *`avisada_em`* | TIMESTAMP | NULL | Momento em que o funcionário confirmou que avisou o cliente pelo WhatsApp (RN18). |
+| *`prazo_retirada`* | DATE | NULL | Último dia para o cliente retirar o título; calculado na confirmação do aviso (RN18). |
+| *`motivo_cancelamento`* | VARCHAR(100) | NULL | Motivo quando a reserva é cancelada automaticamente (ex.: "Prazo de retirada expirado"). |
+---
+#### ENTIDADE: *`configuracoes`* (Parâmetros do Sistema)
+| Campo | Tipo | Restrições | Descrição |
+| :--- | :--- | :--- | :--- |
+| *`chave`* | VARCHAR(50) | PRIMARY KEY | Nome da configuração (`taxa_fixa_multa`, `max_dias_aluguel`, `max_renovacoes`, `dias_renovacao`, `dias_retirada_reserva`). |
+| *`valor`* | VARCHAR(100) | NOT NULL | Valor atual (RN16). |
+| *`descricao`* | TEXT | NULL | Explicação do parâmetro. |
+---
+#### ENTIDADE: *`login_tentativas`* (Controle de Força Bruta)
+| Campo | Tipo | Restrições | Descrição |
+| :--- | :--- | :--- | :--- |
+| *`id`* | SERIAL | PRIMARY KEY | Identificador. |
+| *`email`* | VARCHAR(100) | NOT NULL | E-mail informado na tentativa falha (RNF14). |
+| *`ip`* | VARCHAR(45) | NOT NULL | IP de origem da tentativa. |
+| *`tentado_em`* | TIMESTAMP | NOT NULL, DEFAULT CURRENT_TIMESTAMP | Momento da tentativa. Registros com mais de 1 dia são limpos automaticamente. |
 ---
 
 ## 5. Diagramas 
@@ -323,6 +485,7 @@ erDiagram
         varchar cpf "Unique, Not Null"
         varchar telefone ""
         boolean status_ativo "Default True"
+        varchar email "Unico (opcional em cadastros antigos)"
     }
 
     %% Tabela de Produtos (Acervo)
@@ -348,6 +511,35 @@ erDiagram
         decimal valor_diaria_cobrado "Preço congelado"
         decimal multa_aplicada "Valor de atraso"
         varchar status "Pendente, Concluído, Atrasado"
+        int renovacoes "Default 0"
+    }
+
+    %% Tabela de Reservas (Lista de Espera)
+    RESERVAS {
+        int id PK "Identificador único"
+        int membro_id FK "ON DELETE CASCADE"
+        int produto_id FK "ON DELETE CASCADE"
+        int usuario_id FK "Quem registrou"
+        timestamp criada_em "Ordem da fila"
+        varchar status "Aguardando, Atendida, Cancelada"
+        timestamp avisada_em "Aviso confirmado"
+        date prazo_retirada "Fim do prazo"
+        varchar motivo_cancelamento "Ex: prazo expirado"
+    }
+
+    %% Configurações do sistema
+    CONFIGURACOES {
+        varchar chave PK "taxa_fixa_multa, max_renovacoes, dias_renovacao"
+        varchar valor "Not Null"
+        text descricao ""
+    }
+
+    %% Controle de tentativas de login
+    LOGIN_TENTATIVAS {
+        int id PK "Identificador único"
+        varchar email "Not Null"
+        varchar ip "Not Null"
+        timestamp tentado_em "Default Current"
     }
 
     %% Tabela de Logs (Auditoria)
@@ -364,6 +556,9 @@ erDiagram
     MEMBROS ||--o{ EMPRESTIMOS : "realiza"
     PRODUTOS ||--o{ EMPRESTIMOS : "esta_incluso_em"
     USUARIOS ||--o{ LOGSAUDITORIA : "gera_logs"
+    MEMBROS ||--o{ RESERVAS : "aguarda"
+    PRODUTOS ||--o{ RESERVAS : "e_reservado_em"
+    USUARIOS ||--o{ RESERVAS : "registra_reserva"
 
 ```
 ---
@@ -405,6 +600,17 @@ flowchart LR
         UC13(["Consultar Relatório de Auditoria"])
         UC14(["Bloquear/Reativar Acesso de Usuário"])
         UC15(["Exportar Logs de Auditoria (CSV)"])
+
+        %% Casos de Uso - Operação Avançada
+        UC16(["Consultar Dashboard"])
+        UC17(["Cobrar Atraso via WhatsApp"])
+        UC18(["Renovar Empréstimo"])
+        UC19(["Consultar Histórico de Membro/Produto"])
+        UC20(["Reservar Título (Lista de Espera)"])
+        UC21(["Exportar Dados em CSV"])
+        UC22(["Consultar Receita e Multas"])
+        UC23(["Configurar Taxa de Multa e Renovações"])
+        UC24(["Avisar Cliente de Reserva e Confirmar Aviso"])
     end
 
     %% Associações do Funcionário
@@ -417,6 +623,12 @@ flowchart LR
     Funcionario --- UC08
     Funcionario --- UC10
     Funcionario --- UC11
+    Funcionario --- UC16
+    Funcionario --- UC17
+    Funcionario --- UC18
+    Funcionario --- UC19
+    Funcionario --- UC20
+    Funcionario --- UC24
 
     %% Associações do Gerente
     Gerente -->|Herda todos os acessos do Funcionário| Funcionario
@@ -425,6 +637,9 @@ flowchart LR
     Gerente --- UC13
     Gerente --- UC14
     Gerente --- UC15
+    Gerente --- UC21
+    Gerente --- UC22
+    Gerente --- UC23
 
     %% Relacionamentos de Inclusão (Regras de Negócio)
     UC05 -. "<<include>>\n(Obrigatório)" .-> UC12

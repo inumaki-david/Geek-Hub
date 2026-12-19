@@ -24,6 +24,19 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: configuracoes; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.configuracoes (
+    chave character varying(50) NOT NULL,
+    valor character varying(100) NOT NULL,
+    descricao text
+);
+
+
+ALTER TABLE public.configuracoes OWNER TO postgres;
+
+--
 -- Name: emprestimos; Type: TABLE; Schema: public; Owner: postgres
 --
 
@@ -37,7 +50,8 @@ CREATE TABLE public.emprestimos (
     data_devolucao date,
     valor_diaria_cobrado numeric(10,2) NOT NULL,
     multa_aplicada numeric(10,2) DEFAULT 0.00,
-    status character varying(20) DEFAULT 'Pendente'::character varying
+    status character varying(20) DEFAULT 'Pendente'::character varying,
+    renovacoes integer DEFAULT 0 NOT NULL
 );
 
 
@@ -63,6 +77,42 @@ ALTER SEQUENCE public.emprestimos_id_seq OWNER TO postgres;
 --
 
 ALTER SEQUENCE public.emprestimos_id_seq OWNED BY public.emprestimos.id;
+
+
+--
+-- Name: login_tentativas; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.login_tentativas (
+    id integer NOT NULL,
+    email character varying(100) NOT NULL,
+    ip character varying(45) NOT NULL,
+    tentado_em timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+
+ALTER TABLE public.login_tentativas OWNER TO postgres;
+
+--
+-- Name: login_tentativas_id_seq; Type: SEQUENCE; Schema: public; Owner: postgres
+--
+
+CREATE SEQUENCE public.login_tentativas_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+ALTER SEQUENCE public.login_tentativas_id_seq OWNER TO postgres;
+
+--
+-- Name: login_tentativas_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: postgres
+--
+
+ALTER SEQUENCE public.login_tentativas_id_seq OWNED BY public.login_tentativas.id;
 
 
 --
@@ -111,7 +161,8 @@ CREATE TABLE public.membros (
     nome character varying(100) NOT NULL,
     cpf character varying(14) NOT NULL,
     telefone character varying(20),
-    status_ativo boolean DEFAULT true
+    status_ativo boolean DEFAULT true,
+    email character varying(100)
 );
 
 
@@ -179,6 +230,48 @@ ALTER SEQUENCE public.produtos_id_seq OWNED BY public.produtos.id;
 
 
 --
+-- Name: reservas; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.reservas (
+    id integer NOT NULL,
+    membro_id integer NOT NULL,
+    produto_id integer NOT NULL,
+    usuario_id integer,
+    criada_em timestamp without time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    status character varying(20) DEFAULT 'Aguardando'::character varying NOT NULL,
+    avisada_em timestamp without time zone,
+    prazo_retirada date,
+    motivo_cancelamento character varying(100),
+    CONSTRAINT reservas_status_check CHECK (((status)::text = ANY ((ARRAY['Aguardando'::character varying, 'Atendida'::character varying, 'Cancelada'::character varying])::text[])))
+);
+
+
+ALTER TABLE public.reservas OWNER TO postgres;
+
+--
+-- Name: reservas_id_seq; Type: SEQUENCE; Schema: public; Owner: postgres
+--
+
+CREATE SEQUENCE public.reservas_id_seq
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+ALTER SEQUENCE public.reservas_id_seq OWNER TO postgres;
+
+--
+-- Name: reservas_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: postgres
+--
+
+ALTER SEQUENCE public.reservas_id_seq OWNED BY public.reservas.id;
+
+
+--
 -- Name: usuarios; Type: TABLE; Schema: public; Owner: postgres
 --
 
@@ -225,6 +318,20 @@ ALTER TABLE ONLY public.emprestimos ALTER COLUMN id SET DEFAULT nextval('public.
 
 
 --
+-- Name: login_tentativas id; Type: DEFAULT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.login_tentativas ALTER COLUMN id SET DEFAULT nextval('public.login_tentativas_id_seq'::regclass);
+
+
+--
+-- Name: reservas id; Type: DEFAULT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.reservas ALTER COLUMN id SET DEFAULT nextval('public.reservas_id_seq'::regclass);
+
+
+--
 -- Name: logsauditoria id; Type: DEFAULT; Schema: public; Owner: postgres
 --
 
@@ -253,22 +360,51 @@ ALTER TABLE ONLY public.usuarios ALTER COLUMN id SET DEFAULT nextval('public.usu
 
 
 --
+-- Data for Name: configuracoes; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.configuracoes (chave, valor, descricao) FROM stdin;
+taxa_fixa_multa	5.00	Taxa fixa (R$) somada à multa quando a devolução está atrasada
+max_renovacoes	1	Quantidade máxima de renovações por empréstimo
+dias_renovacao	7	Quantos dias são acrescentados ao prazo em cada renovação
+dias_retirada_reserva	3	Dias que o cliente tem para retirar o título reservado depois de ser avisado
+max_dias_aluguel	30	Número máximo de dias de um aluguel (definido pelo gerente)
+\.
+
+
+--
+-- Data for Name: login_tentativas; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.login_tentativas (id, email, ip, tentado_em) FROM stdin;
+\.
+
+
+--
+-- Data for Name: reservas; Type: TABLE DATA; Schema: public; Owner: postgres
+--
+
+COPY public.reservas (id, membro_id, produto_id, usuario_id, criada_em, status, avisada_em, prazo_retirada, motivo_cancelamento) FROM stdin;
+\.
+
+
+--
 -- Data for Name: emprestimos; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
-COPY public.emprestimos (id, produto_id, membro_id, usuario_id, data_inicio, data_fim_prevista, data_devolucao, valor_diaria_cobrado, multa_aplicada, status) FROM stdin;
-2	2	14	1	2026-06-09 23:18:53.31715	2026-06-11	\N	5.49	0.00	Pendente
-6	11	14	1	2026-06-10 21:20:54.507833	2026-06-12	\N	100.00	0.00	Pendente
-4	7	14	1	2026-06-10 19:05:58.659563	2026-06-17	2026-06-10	9.95	0.00	Concluído
-9	10	21	1	2026-06-11 08:12:43.471479	2026-06-12	\N	20.00	0.00	Pendente
-10	11	21	1	2026-06-11 08:14:15.252961	2026-06-18	\N	100.00	0.00	Pendente
-1	3	14	1	2026-06-09 23:16:42.776194	2026-06-17	2026-06-11	6.49	0.00	Concluído
-11	8	18	1	2026-06-11 09:26:37.269655	2027-06-11	2026-06-11	11.50	0.00	Concluído
-12	7	22	1	2026-06-12 18:22:58.85461	2026-06-13	\N	9.95	0.00	Pendente
-13	9	24	1	2026-06-15 20:01:48.956883	2026-06-16	\N	10.00	0.00	Pendente
-14	8	25	4	2026-06-15 22:37:20.057747	2026-06-17	\N	11.50	0.00	Pendente
-8	9	21	1	2026-06-10 23:57:41.794798	2026-06-16	2026-06-15	10.00	0.00	Concluído
-15	10	25	1	2026-06-15 23:01:51.775586	2026-06-17	\N	20.00	0.00	Pendente
+COPY public.emprestimos (id, produto_id, membro_id, usuario_id, data_inicio, data_fim_prevista, data_devolucao, valor_diaria_cobrado, multa_aplicada, status, renovacoes) FROM stdin;
+2	2	14	1	2026-06-09 23:18:53.31715	2026-06-11	\N	5.49	0.00	Pendente	0
+6	11	14	1	2026-06-10 21:20:54.507833	2026-06-12	\N	100.00	0.00	Pendente	0
+4	7	14	1	2026-06-10 19:05:58.659563	2026-06-17	2026-06-10	9.95	0.00	Concluído	0
+9	10	21	1	2026-06-11 08:12:43.471479	2026-06-12	\N	20.00	0.00	Pendente	0
+10	11	21	1	2026-06-11 08:14:15.252961	2026-06-18	\N	100.00	0.00	Pendente	0
+1	3	14	1	2026-06-09 23:16:42.776194	2026-06-17	2026-06-11	6.49	0.00	Concluído	0
+11	8	18	1	2026-06-11 09:26:37.269655	2027-06-11	2026-06-11	11.50	0.00	Concluído	0
+12	7	22	1	2026-06-12 18:22:58.85461	2026-06-13	\N	9.95	0.00	Pendente	0
+13	9	24	1	2026-06-15 20:01:48.956883	2026-06-16	\N	10.00	0.00	Pendente	0
+14	8	25	4	2026-06-15 22:37:20.057747	2026-06-17	\N	11.50	0.00	Pendente	0
+8	9	21	1	2026-06-10 23:57:41.794798	2026-06-16	2026-06-15	10.00	0.00	Concluído	0
+15	10	25	1	2026-06-15 23:01:51.775586	2026-06-17	\N	20.00	0.00	Pendente	0
 \.
 
 
@@ -285,13 +421,13 @@ COPY public.logsauditoria (id, usuario_id, acao, descricao, data_hora) FROM stdi
 -- Data for Name: membros; Type: TABLE DATA; Schema: public; Owner: postgres
 --
 
-COPY public.membros (id, nome, cpf, telefone, status_ativo) FROM stdin;
-24	Ana Clara Andrade	159.753.456-56	(19) 55278-9340	t
-14	Evelyn Levindo	123.456.789-01	(19) 99334-9723	f
-18	Larissa Nicodemo	987.654.321-01	(19) 99334-9723	t
-21	Davi Brenna	537.653.198-80	(19) 99334-9723	f
-22	Larissa Vieira	357.245.644-78	(19) 55278-9340	f
-25	Emily Guimarães	164.489.756-45	(19) 99334-9723	t
+COPY public.membros (id, nome, cpf, telefone, status_ativo, email) FROM stdin;
+24	Ana Clara Andrade	159.753.456-56	(19) 55278-9340	t	\N
+14	Evelyn Levindo	123.456.789-01	(19) 99334-9723	f	\N
+18	Larissa Nicodemo	987.654.321-01	(19) 99334-9723	t	\N
+21	Davi Brenna	537.653.198-80	(19) 99334-9723	f	\N
+22	Larissa Vieira	357.245.644-78	(19) 55278-9340	f	\N
+25	Emily Guimarães	164.489.756-45	(19) 99334-9723	t	\N
 \.
 
 
@@ -329,6 +465,20 @@ COPY public.usuarios (id, nome, email, senha_hash, perfil_acesso, status_ativo) 
 --
 
 SELECT pg_catalog.setval('public.emprestimos_id_seq', 15, true);
+
+
+--
+-- Name: login_tentativas_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
+--
+
+SELECT pg_catalog.setval('public.login_tentativas_id_seq', 1, false);
+
+
+--
+-- Name: reservas_id_seq; Type: SEQUENCE SET; Schema: public; Owner: postgres
+--
+
+SELECT pg_catalog.setval('public.reservas_id_seq', 1, false);
 
 
 --
@@ -416,6 +566,72 @@ ALTER TABLE ONLY public.usuarios
 
 
 --
+-- Name: configuracoes configuracoes_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.configuracoes
+    ADD CONSTRAINT configuracoes_pkey PRIMARY KEY (chave);
+
+
+--
+-- Name: login_tentativas login_tentativas_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.login_tentativas
+    ADD CONSTRAINT login_tentativas_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: reservas reservas_pkey; Type: CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.reservas
+    ADD CONSTRAINT reservas_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: idx_login_tentativas_email; Type: INDEX; Schema: public; Owner: postgres
+--
+
+CREATE INDEX idx_login_tentativas_email ON public.login_tentativas USING btree (email, tentado_em);
+
+
+--
+-- Name: idx_login_tentativas_ip; Type: INDEX; Schema: public; Owner: postgres
+--
+
+CREATE INDEX idx_login_tentativas_ip ON public.login_tentativas USING btree (ip, tentado_em);
+
+
+--
+-- Name: idx_reservas_fila; Type: INDEX; Schema: public; Owner: postgres
+--
+
+CREATE INDEX idx_reservas_fila ON public.reservas USING btree (produto_id, status, criada_em);
+
+
+--
+-- Name: idx_reservas_prazo; Type: INDEX; Schema: public; Owner: postgres
+--
+
+CREATE INDEX idx_reservas_prazo ON public.reservas USING btree (status, prazo_retirada);
+
+
+--
+-- Name: uq_membros_email; Type: INDEX; Schema: public; Owner: postgres
+--
+
+CREATE UNIQUE INDEX uq_membros_email ON public.membros USING btree (lower((email)::text)) WHERE (email IS NOT NULL);
+
+
+--
+-- Name: uq_reserva_aguardando; Type: INDEX; Schema: public; Owner: postgres
+--
+
+CREATE UNIQUE INDEX uq_reserva_aguardando ON public.reservas USING btree (membro_id, produto_id) WHERE ((status)::text = 'Aguardando'::text);
+
+
+--
 -- Name: emprestimos fk_membro; Type: FK CONSTRAINT; Schema: public; Owner: postgres
 --
 
@@ -445,6 +661,30 @@ ALTER TABLE ONLY public.emprestimos
 
 ALTER TABLE ONLY public.logsauditoria
     ADD CONSTRAINT logsauditoria_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES public.usuarios(id) ON DELETE SET NULL;
+
+
+--
+-- Name: reservas reservas_membro_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.reservas
+    ADD CONSTRAINT reservas_membro_id_fkey FOREIGN KEY (membro_id) REFERENCES public.membros(id) ON DELETE CASCADE;
+
+
+--
+-- Name: reservas reservas_produto_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.reservas
+    ADD CONSTRAINT reservas_produto_id_fkey FOREIGN KEY (produto_id) REFERENCES public.produtos(id) ON DELETE CASCADE;
+
+
+--
+-- Name: reservas reservas_usuario_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: postgres
+--
+
+ALTER TABLE ONLY public.reservas
+    ADD CONSTRAINT reservas_usuario_id_fkey FOREIGN KEY (usuario_id) REFERENCES public.usuarios(id) ON DELETE SET NULL;
 
 
 --

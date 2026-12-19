@@ -108,6 +108,7 @@
 
     <?php if (!$bloqueado): ?>
         <form action="excluir_membro.php" method="POST">
+            <?= csrf_field() ?>
             <input type="hidden" name="id" value="<?= $membro['id'] ?>">
             
             <div class="box-senha">

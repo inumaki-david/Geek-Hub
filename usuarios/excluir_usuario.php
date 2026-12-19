@@ -84,6 +84,7 @@
     <p style="font-size: 14px; color: #666;"><?= htmlspecialchars($usuario['email']) ?></p>
 
     <form action="excluir_usuario.php" method="POST">
+        <?= csrf_field() ?>
         <input type="hidden" name="id" value="<?= $usuario['id'] ?>">
         <div class="box-senha">
             <label>Confirme a sua senha de Gerente:</label>

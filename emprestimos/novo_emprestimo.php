@@ -14,24 +14,81 @@
 
     $mensagem = "";
 
+    // Valores pré-selecionados (vindos de uma reserva: ?membro_id=&produto_id=)
+    $pre_membro = isset($_GET['membro_id']) ? (int) $_GET['membro_id'] : 0;
+    $pre_produto = isset($_GET['produto_id']) ? (int) $_GET['produto_id'] : 0;
+
+    // Limite máximo de dias de aluguel (definido pelo Gerente em Configurações). Lido ANTES da transação.
+    $max_dias_aluguel = dias_maximos_aluguel($pdo);
+
     // Lógica para processar o formulário de novo empréstimo
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
-        $membro_id = $_POST['membro_id'];
-        $produto_id = $_POST['produto_id'];
-        $data_fim_prevista = $_POST['data_fim_prevista'];
-        $usuario_id = $_SESSION['usuario_id']; 
+        $membro_id = isset($_POST['membro_id']) ? (int) $_POST['membro_id'] : 0;
+        $produto_id = isset($_POST['produto_id']) ? (int) $_POST['produto_id'] : 0;
+        $data_fim_prevista = isset($_POST['data_fim_prevista']) ? $_POST['data_fim_prevista'] : '';
+        $usuario_id = $_SESSION['usuario_id'];
 
         try {
+            if ($membro_id <= 0 || $produto_id <= 0 || !data_valida($data_fim_prevista)) {
+                throw new RuntimeException("Selecione o membro, o produto e informe uma data de devolução válida.");
+            }
+
+            // REGRA: período de aluguel limitado pelo gerente. Validada aqui, no servidor, porque o
+            // atributo "max" do formulário pode ser contornado (é apenas um auxílio visual).
+            $dias_pedidos = dias_do_periodo($data_fim_prevista);
+            if ($dias_pedidos < 0) {
+                throw new RuntimeException("A data de devolução não pode ser anterior a hoje.");
+            }
+            if (max(1, $dias_pedidos) > $max_dias_aluguel) {
+                throw new RuntimeException("O período de aluguel não pode passar de {$max_dias_aluguel} dia(s), limite definido pelo gerente. "
+                    . "Você informou {$dias_pedidos} dia(s): escolha uma data de devolução até "
+                    . date('d/m/Y', strtotime("+{$max_dias_aluguel} days")) . ".");
+            }
+
             $pdo->beginTransaction();
 
-            $sqlProduto = "SELECT valor_diaria, quantidade FROM produtos WHERE id = :produto_id FOR UPDATE";
+            $sqlProduto = "SELECT titulo, valor_diaria, quantidade FROM produtos WHERE id = :produto_id FOR UPDATE";
             $stmtProd = $pdo->prepare($sqlProduto);
             $stmtProd->bindParam(':produto_id', $produto_id, PDO::PARAM_INT);
             $stmtProd->execute();
             $produtoData = $stmtProd->fetch(PDO::FETCH_ASSOC);
 
+            if (!$produtoData) {
+                throw new RuntimeException("Produto não encontrado.");
+            }
             if ($produtoData['quantidade'] <= 0) {
-                throw new Exception("Este produto esgotou no estoque agora mesmo!");
+                throw new RuntimeException("Este produto esgotou no estoque agora mesmo!");
+            }
+
+            // Regra: não é permitido emprestar para clientes inativos (validado no servidor)
+            $stmtMembro = $pdo->prepare("SELECT nome, status_ativo FROM membros WHERE id = :id");
+            $stmtMembro->execute(['id' => $membro_id]);
+            $membroData = $stmtMembro->fetch(PDO::FETCH_ASSOC);
+
+            if (!$membroData) {
+                throw new RuntimeException("Membro não encontrado.");
+            }
+            if (!$membroData['status_ativo']) {
+                throw new RuntimeException("Este membro está inativo e não pode realizar empréstimos.");
+            }
+
+            // Respeita a lista de espera: havendo reservas, só quem está entre os primeiros
+            // da fila (na quantidade de unidades disponíveis) pode retirar o título.
+            $fila = array();
+            $pdo->exec("SAVEPOINT sp_reservas");
+            try {
+                $limite_fila = (int) $produtoData['quantidade'];
+                $stmtFila = $pdo->prepare("SELECT membro_id FROM reservas WHERE produto_id = :pid AND status = 'Aguardando' ORDER BY criada_em ASC, id ASC LIMIT " . $limite_fila);
+                $stmtFila->execute(['pid' => $produto_id]);
+                $fila = array_map('intval', $stmtFila->fetchAll(PDO::FETCH_COLUMN));
+                $pdo->exec("RELEASE SAVEPOINT sp_reservas");
+            } catch (PDOException $e) {
+                // Tabela de reservas ainda não criada (banco na versão antiga): segue sem a regra da fila
+                $pdo->exec("ROLLBACK TO SAVEPOINT sp_reservas");
+                $fila = array();
+            }
+            if (!empty($fila) && !in_array($membro_id, $fila, true)) {
+                throw new RuntimeException("Há membros na lista de espera (reservas) com prioridade para este título. Atenda a fila em Reservas antes de emprestar a outro membro.");
             }
 
             $valor_diaria_congelado = $produtoData['valor_diaria'];
@@ -56,17 +113,29 @@
             $stmtUpdate->bindParam(':produto_id', $produto_id, PDO::PARAM_INT);
             $stmtUpdate->execute();
 
+            // Se o membro estava na fila deste título, a reserva passa a "Atendida"
+            $pdo->exec("SAVEPOINT sp_atender");
+            try {
+                $stmtAtende = $pdo->prepare("UPDATE reservas SET status = 'Atendida' WHERE produto_id = :pid AND membro_id = :mid AND status = 'Aguardando'");
+                $stmtAtende->execute(['pid' => $produto_id, 'mid' => $membro_id]);
+                $pdo->exec("RELEASE SAVEPOINT sp_atender");
+            } catch (PDOException $e) {
+                $pdo->exec("ROLLBACK TO SAVEPOINT sp_atender");
+            }
+
             $pdo->commit();
-            // Busca os nomes para um log mais limpo
-            $stmtNomes = $pdo->query("SELECT (SELECT titulo FROM produtos WHERE id = $produto_id) AS produto, (SELECT nome FROM membros WHERE id = $membro_id) AS membro");
-            $nomes = $stmtNomes->fetch(PDO::FETCH_ASSOC);
-            registrarLog($pdo, $usuario_id, 'Novo Empréstimo', "Realizou o empréstimo do produto '{$nomes['produto']}' para o membro '{$nomes['membro']}'. Previsão de devolução: " . date('d/m/Y', strtotime($data_fim_prevista)));
+
+            registrarLog($pdo, $usuario_id, 'Novo Empréstimo', "Realizou o empréstimo do produto '{$produtoData['titulo']}' para o membro '{$membroData['nome']}'. Previsão de devolução: " . date('d/m/Y', strtotime($data_fim_prevista)));
             
             $mensagem = "<div class='sucesso'>Empréstimo registado com sucesso! Estoque atualizado.</div>";
 
-        } catch (Exception $e) {
-            $pdo->rollBack();
-            $mensagem = "<div class='erro'>Erro ao registar: " . $e->getMessage() . "</div>";
+        } catch (PDOException $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            error_log('Geek Hub - erro ao registrar emprestimo: ' . $e->getMessage());
+            $mensagem = "<div class='erro'>Erro ao registar o empréstimo. Tente novamente.</div>";
+        } catch (RuntimeException $e) {
+            if ($pdo->inTransaction()) { $pdo->rollBack(); }
+            $mensagem = "<div class='erro'>" . esc($e->getMessage()) . "</div>";
         }
     }
 
@@ -77,7 +146,8 @@
         $stmtProdutos = $pdo->query("SELECT id, titulo, valor_diaria, categoria FROM produtos WHERE disponivel = true AND quantidade > 0 ORDER BY titulo ASC");
         $produtos = $stmtProdutos->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
-        echo "Erro: " . $e->getMessage();
+        error_log('Geek Hub - erro ao carregar membros/produtos: ' . $e->getMessage());
+        echo "Erro ao carregar os dados. Tente novamente.";
         exit;
     }
 
@@ -109,18 +179,19 @@
     <h2>Realizar Novo Empréstimo</h2>
     
     <div class="info-box">
-        <strong>Regras de Negócio:</strong><br>1. Não é permitido realizar empréstimos para produtos que estão esgotados/indisponíveis no estoque.<br>2. Não é permitido realizar empréstimos para clientes inativos.<br>3. O valor da diária é congelado no momento do empréstimo, garantindo que o cliente pague o valor acordado mesmo que o preço do produto mude posteriormente.<br>4. A data de devolução prevista deve ser no mínimo o dia seguinte ao dia atual.<br>5. O sistema calculará uma previsão do valor total a pagar com base na data escolhida.<br>
+        <strong>Regras de Negócio:</strong><br>1. Não é permitido realizar empréstimos para produtos que estão esgotados/indisponíveis no estoque.<br>2. Não é permitido realizar empréstimos para clientes inativos.<br>3. O valor da diária é congelado no momento do empréstimo, garantindo que o cliente pague o valor acordado mesmo que o preço do produto mude posteriormente.<br>4. A data de devolução prevista deve ser no mínimo o dia seguinte ao dia atual.<br>5. O sistema calculará uma previsão do valor total a pagar com base na data escolhida.<br>6. O período de aluguel não pode passar de <?= (int) $max_dias_aluguel ?> dia(s) (limite definido pelo gerente).<br>
     </div>
 
     <?= $mensagem ?>
 
     <form action="novo_emprestimo.php" method="POST">
+        <?= csrf_field() ?>
         <div class="form-group">
             <label>Membro (Pesquise por Nome) *</label>
             <select id="membro_id" name="membro_id" class="select-pesquisa" style="width: 100%;" required>
                 <option value="">Pesquise ou Selecione o Membro</option>
                 <?php foreach ($membros as $membro): ?>
-                    <option value="<?= $membro['id'] ?>"><?= htmlspecialchars($membro['nome']) ?></option>
+                    <option value="<?= $membro['id'] ?>" <?= ($membro['id'] == $pre_membro) ? 'selected' : '' ?>><?= htmlspecialchars($membro['nome']) ?></option>
                 <?php endforeach; ?>
             </select>
         </div>
@@ -130,7 +201,7 @@
             <select id="produto_id" name="produto_id" class="select-pesquisa" style="width: 100%;" required>
                 <option value="">Pesquise ou Selecione o Produto</option>
                 <?php foreach ($produtos as $produto): ?>
-                    <option value="<?= $produto['id'] ?>" data-diaria="<?= $produto['valor_diaria'] ?>">
+                    <option value="<?= $produto['id'] ?>" data-diaria="<?= $produto['valor_diaria'] ?>" <?= ($produto['id'] == $pre_produto) ? 'selected' : '' ?>>
                         <?= htmlspecialchars($produto['titulo']) ?> - R$ <?= number_format($produto['valor_diaria'], 2, ',', '.') ?>
                     </option>
                 <?php endforeach; ?>
@@ -139,7 +210,8 @@
 
         <div class="form-group">
             <label>Data para Devolução *</label>
-            <input type="date" id="data_fim_prevista" name="data_fim_prevista" min="<?= date('Y-m-d') ?>" required>
+            <input type="date" id="data_fim_prevista" name="data_fim_prevista" min="<?= date('Y-m-d') ?>" max="<?= date('Y-m-d', strtotime("+{$max_dias_aluguel} days")) ?>" required>
+            <small style="color: #999;">Período máximo: <?= (int) $max_dias_aluguel ?> dia(s), ou seja, até <?= date('d/m/Y', strtotime("+{$max_dias_aluguel} days")) ?>.</small>
         </div>
 
         <div id="box-previsao" class="box-previsao">

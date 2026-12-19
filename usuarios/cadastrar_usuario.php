@@ -61,6 +61,7 @@
     <?= $mensagem ?>
 
     <form action="cadastrar_usuario.php" method="POST">
+        <?= csrf_field() ?>
         <div class="form-group">
             <label>Nome Completo</label>
             <input type="text" name="nome" placeholder="Ex: João da Silva" required>

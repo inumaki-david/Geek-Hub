@@ -4,32 +4,86 @@
 
     $erro = "";
 
+    // Proteção contra força bruta: 5 falhas por e-mail (ou 20 por IP) em 15 minutos bloqueiam novas tentativas
+    $max_falhas_email = 5;
+    $max_falhas_ip = 20;
+    $janela_segundos = 15 * 60;
+
     if ($_SERVER["REQUEST_METHOD"] == "POST") {
-        $email = $_POST['email'];
-        $senha = $_POST['senha'];
+        $email = isset($_POST['email']) ? trim($_POST['email']) : '';
+        $senha = isset($_POST['senha']) ? $_POST['senha'] : '';
+        $email_chave = strtolower($email);
+        $ip = isset($_SERVER['REMOTE_ADDR']) ? $_SERVER['REMOTE_ADDR'] : '0.0.0.0';
 
         try {
-            $sql = "SELECT * FROM usuarios WHERE email = :email";
-            $stmt = $pdo->prepare($sql);
-            $stmt->bindParam(':email', $email);
-            $stmt->execute();
-            $usuario = $stmt->fetch(PDO::FETCH_ASSOC);
+            // 1. Verifica se este e-mail / IP está temporariamente bloqueado
+            $controle_ativo = true;
+            $minutos_espera = 0;
+            try {
+                $stmtB = $pdo->prepare("SELECT email, ip, EXTRACT(EPOCH FROM (NOW() - tentado_em)) AS segundos
+                                        FROM login_tentativas
+                                        WHERE tentado_em > NOW() - INTERVAL '15 minutes' AND (email = :email OR ip = :ip)");
+                $stmtB->execute(['email' => $email_chave, 'ip' => $ip]);
 
-            if ($usuario && password_verify($senha, $usuario['senha_hash'])) {
-                if ($usuario['status_ativo'] == false) {
-                    $erro = "Acesso Bloqueado: Este usuário foi desativado pelo sistema.";
-                } else {
-                    $_SESSION['usuario_id'] = $usuario['id'];
-                    $_SESSION['nome_usuario'] = $usuario['nome'];
-                    $_SESSION['perfil_acesso'] = $usuario['perfil_acesso'];
-                    header("Location: index.php");
-                    exit;
+                $falhas_email = 0; $falhas_ip = 0;
+                $idade_min_email = $janela_segundos; $idade_min_ip = $janela_segundos;
+                foreach ($stmtB->fetchAll(PDO::FETCH_ASSOC) as $t) {
+                    if ($t['email'] === $email_chave) { $falhas_email++; $idade_min_email = min($idade_min_email, (float) $t['segundos']); }
+                    if ($t['ip'] === $ip) { $falhas_ip++; $idade_min_ip = min($idade_min_ip, (float) $t['segundos']); }
                 }
+                if ($falhas_email >= $max_falhas_email) {
+                    $minutos_espera = max($minutos_espera, (int) ceil(($janela_segundos - $idade_min_email) / 60));
+                }
+                if ($falhas_ip >= $max_falhas_ip) {
+                    $minutos_espera = max($minutos_espera, (int) ceil(($janela_segundos - $idade_min_ip) / 60));
+                }
+            } catch (PDOException $e) {
+                // Tabela ainda não criada (banco na versão antiga): o login continua funcionando, sem o limite
+                $controle_ativo = false;
+                error_log('Geek Hub - controle de tentativas indisponivel: ' . $e->getMessage());
+            }
+
+            if ($minutos_espera > 0) {
+                $erro = "Muitas tentativas de login. Aguarde cerca de " . max(1, $minutos_espera) . " minuto(s) e tente novamente.";
             } else {
-                $erro = "E-mail ou senha incorretos!";
+                // 2. Confere as credenciais
+                $stmt = $pdo->prepare("SELECT * FROM usuarios WHERE email = :email");
+                $stmt->bindParam(':email', $email);
+                $stmt->execute();
+                $usuario = $stmt->fetch(PDO::FETCH_ASSOC);
+
+                if ($usuario && password_verify($senha, $usuario['senha_hash'])) {
+                    if ($usuario['status_ativo'] == false) {
+                        $erro = "Acesso Bloqueado: Este usuário foi desativado pelo sistema.";
+                    } else {
+                        // Login válido: zera as falhas deste e-mail
+                        if ($controle_ativo) {
+                            $pdo->prepare("DELETE FROM login_tentativas WHERE email = :email")->execute(['email' => $email_chave]);
+                        }
+
+                        // Gera um novo ID de sessão (evita "session fixation") e um novo token CSRF
+                        session_regenerate_id(true);
+                        unset($_SESSION['csrf_token']);
+
+                        $_SESSION['usuario_id'] = $usuario['id'];
+                        $_SESSION['nome_usuario'] = $usuario['nome'];
+                        $_SESSION['perfil_acesso'] = $usuario['perfil_acesso'];
+                        header("Location: index.php");
+                        exit;
+                    }
+                } else {
+                    // Falha: registra a tentativa e limpa registros antigos
+                    if ($controle_ativo) {
+                        $pdo->prepare("INSERT INTO login_tentativas (email, ip) VALUES (:email, :ip)")->execute(['email' => $email_chave, 'ip' => $ip]);
+                        $pdo->exec("DELETE FROM login_tentativas WHERE tentado_em < NOW() - INTERVAL '1 day'");
+                    }
+                    $erro = "E-mail ou senha incorretos!";
+                }
             }
         } catch (PDOException $e) {
-            $erro = "Erro no sistema: " . $e->getMessage();
+            // O detalhe técnico vai para o log do servidor; o usuário vê só uma mensagem genérica
+            error_log('Geek Hub - erro no login: ' . $e->getMessage());
+            $erro = "Erro interno no sistema. Tente novamente em instantes.";
         }
     }
 ?>
@@ -167,6 +221,7 @@
     <img src="assets/logo.svg" alt="Geek Hub Logo" class="logo-login">
 
     <form action="login.php" method="POST">
+        <?= csrf_field() ?>
         <div class="form-group">
             <input type="email" name="email" placeholder="E-mail de Acesso" required>
         </div>

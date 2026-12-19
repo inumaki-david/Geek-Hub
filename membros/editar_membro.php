@@ -31,8 +31,12 @@
             $stmtAtraso->execute(['id' => $id]);
             $tem_atraso = $stmtAtraso->fetchColumn() > 0;
 
+            // Cadastros antigos podem não ter e-mail; só exigimos quando o membro já tem um gravado
+            $exige_email = !empty($membro['email']);
+
         } catch (PDOException $e) {
-            die("Erro ao buscar dados: " . $e->getMessage());
+            error_log('Geek Hub - erro ao buscar membro: ' . $e->getMessage());
+            die("Erro ao buscar os dados do membro. Tente novamente.");
         }
     } else {
         header("Location: listar_membros.php");
@@ -45,6 +49,7 @@
         $nome = trim($_POST['nome']);
         $cpf = trim($_POST['cpf']);
         $telefone = trim($_POST['telefone']);
+        $email = email_normalizar(isset($_POST['email']) ? $_POST['email'] : '');
 
         $stmtAtraso = $pdo->prepare("SELECT COUNT(*) FROM emprestimos WHERE membro_id = :id AND status != 'Concluído' AND data_fim_prevista < CURRENT_DATE");
         $stmtAtraso->execute(['id' => $id]);
@@ -57,11 +62,28 @@
         }
 
         try {
-            $sql = "UPDATE membros SET nome = :nome, cpf = :cpf, telefone = :telefone, status_ativo = :status_ativo WHERE id = :id";
+            // Validação do e-mail no servidor: formato válido e único. É obrigatório quando o
+            // membro já tem e-mail; cadastros antigos (sem e-mail) podem continuar em branco.
+            if ($email === '') {
+                if ($exige_email) {
+                    throw new RuntimeException("O e-mail é obrigatório. Informe um e-mail válido para este membro.");
+                }
+            } else {
+                if (!email_valido($email)) {
+                    throw new RuntimeException("E-mail inválido. Use o formato nome@dominio.com.");
+                }
+                if (membro_email_em_uso($pdo, $email, (int) $id)) {
+                    throw new RuntimeException("Este e-mail já pertence a outro membro.");
+                }
+            }
+            $email_db = ($email === '') ? null : $email;
+
+            $sql = "UPDATE membros SET nome = :nome, cpf = :cpf, telefone = :telefone, email = :email, status_ativo = :status_ativo WHERE id = :id";
             $stmt = $pdo->prepare($sql);
             $stmt->bindParam(':nome', $nome);
             $stmt->bindParam(':cpf', $cpf);
             $stmt->bindParam(':telefone', $telefone);
+            $stmt->bindValue(':email', $email_db, ($email_db === null) ? PDO::PARAM_NULL : PDO::PARAM_STR);
             $stmt->bindParam(':status_ativo', $status_ativo, PDO::PARAM_BOOL);
             $stmt->bindParam(':id', $id, PDO::PARAM_INT);
 
@@ -74,11 +96,26 @@
             }
         } catch (PDOException $e) {
             if ($e->getCode() == '23505') {
-                $mensagem = "<div class='erro'>Atenção: Este CPF já pertence a outro cliente!</div>";
+                if (strpos($e->getMessage(), 'uq_membros_email') !== false) {
+                    $mensagem = "<div class='erro'>Atenção: Este e-mail já pertence a outro cliente!</div>";
+                } else {
+                    $mensagem = "<div class='erro'>Atenção: Este CPF já pertence a outro cliente!</div>";
+                }
+            } elseif ($e->getCode() == '42703') {
+                $mensagem = "<div class='erro'>O banco de dados está desatualizado (falta a coluna de e-mail). Recrie o banco com o arquivo db/dump_geekhub.sql atualizado.</div>";
             } else {
-                $mensagem = "<div class='erro'>Erro ao atualizar: " . $e->getMessage() . "</div>";
+                error_log('Geek Hub - erro ao atualizar membro: ' . $e->getMessage());
+                $mensagem = "<div class='erro'>Erro ao atualizar o cadastro. Tente novamente.</div>";
             }
+        } catch (RuntimeException $e) {
+            $mensagem = "<div class='erro'>" . esc($e->getMessage()) . "</div>";
         }
+
+        // Se algo deu errado, o formulário reaparece com o que a pessoa digitou
+        $membro['nome'] = $nome;
+        $membro['cpf'] = $cpf;
+        $membro['telefone'] = $telefone;
+        $membro['email'] = $email;
     }
 
     $base_path = "../";
@@ -105,6 +142,7 @@
     <?= $mensagem ?>
 
     <form action="editar_membro.php?id=<?= $membro['id'] ?>" method="POST">
+        <?= csrf_field() ?>
         <input type="hidden" name="id" value="<?= $membro['id'] ?>">
 
         <div class="form-group">
@@ -118,6 +156,13 @@
         <div class="form-group">
             <label>Telefone</label>
             <input type="text" name="telefone" value="<?= htmlspecialchars($membro['telefone']) ?>">
+        </div>
+        <div class="form-group">
+            <label for="email">E-mail<?= $exige_email ? ' *' : '' ?></label>
+            <input type="email" id="email" name="email" maxlength="100" placeholder="Ex: nome@dominio.com" value="<?= htmlspecialchars((string) (isset($membro['email']) ? $membro['email'] : '')) ?>" <?= $exige_email ? 'required' : '' ?>>
+            <?php if (!$exige_email): ?>
+                <small style="color: #999;">Cadastro antigo, ainda sem e-mail: preencha para completar o cadastro.</small>
+            <?php endif; ?>
         </div>
 
         <?php if ($tem_atraso): ?>
